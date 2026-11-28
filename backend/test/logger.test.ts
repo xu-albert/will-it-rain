@@ -600,8 +600,6 @@ describe('Cron tick start, summary, and upstream error/timeout structured loggin
           precipitationChance: m >= 10 && m < 30 ? 0.9 : 0,
           precipitationIntensity: m >= 10 && m < 30 ? 3.5 : 0,
         })),
-      },
-      forecastHourly: {
         summary: [{ condition: 'rain' }],
       },
     };
@@ -927,8 +925,8 @@ describe('Cron tick start, summary, and upstream error/timeout structured loggin
             precipitationChance: 0.9,
             precipitationIntensity: 3.0,
           })),
+          summary: [{ condition: 'rain' }],
         },
-        forecastHourly: { summary: [{ condition: 'rain' }] },
       };
 
       const rainEndedAtNow = {
@@ -945,8 +943,8 @@ describe('Cron tick start, summary, and upstream error/timeout structured loggin
               precipitationIntensity: 0,
             },
           ],
+          summary: [{ condition: 'rain' }],
         },
-        forecastHourly: { summary: [{ condition: 'rain' }] },
       };
 
       const origDelete = harness.kv.delete.bind(harness.kv);
@@ -996,5 +994,122 @@ describe('Cron tick start, summary, and upstream error/timeout structured loggin
         activityFailed: 2,
       });
     }
+  });
+
+  it('emits cron.grid_precip with forecastNextHour.summary and hourly fallback diagnostics', async () => {
+    const { entries } = captureLogs();
+    const harness = makeHarness({ signingKey });
+    const now = Date.now();
+    const hour = 3_600_000;
+
+    const cSummary = coordsForCell(0);
+    const cHourly = coordsForCell(1);
+    const cDefault = coordsForCell(2);
+
+    const seedDevice = async (token: string, lat: number, lon: number, idx: number) => {
+      await harness.kv.put(
+        `device:${token}`,
+        JSON.stringify({
+          token,
+          lat,
+          lon,
+          leadTimeMinutes: 20,
+          rainStartEnabled: false,
+          rainEndEnabled: false,
+          registeredAt: new Date(Date.parse('2026-09-01T00:00:00.000Z') + idx * 60_000).toISOString(),
+          renewedAt: new Date(now).toISOString(),
+        }),
+        { expirationTtl: 86400 }
+      );
+    };
+    await seedDevice(fakeToken(601), cSummary.lat, cSummary.lon, 0);
+    await seedDevice(fakeToken(602), cHourly.lat, cHourly.lon, 1);
+    await seedDevice(fakeToken(603), cDefault.lat, cDefault.lon, 2);
+
+    const snowSummaryForecast = {
+      forecastNextHour: {
+        minutes: Array.from({ length: 60 }, (_, m) => ({
+          startTime: new Date(now + m * 60_000).toISOString(),
+          precipitationChance: m >= 15 ? 0.9 : 0,
+          precipitationIntensity: m >= 15 ? 2.0 : 0,
+        })),
+        summary: [
+          { startTime: new Date(now).toISOString(), condition: 'clear' },
+          { startTime: new Date(now + 15 * 60_000).toISOString(), condition: 'snow' },
+        ],
+      },
+    };
+
+    const hourlyFallbackForecast = {
+      forecastHourly: {
+        hours: [-1, 0, 1, 2].map((h) => ({
+          forecastStart: new Date(Math.floor(now / hour) * hour + h * hour).toISOString(),
+          precipitationChance: 0.9,
+          precipitationIntensity: 2.5,
+          precipitationType: 'snow',
+          conditionCode: 'HeavySnow',
+        })),
+      },
+    };
+
+    const untypedHourlyForecast = {
+      forecastHourly: {
+        hours: [-1, 0, 1, 2].map((h) => ({
+          forecastStart: new Date(Math.floor(now / hour) * hour + h * hour).toISOString(),
+          precipitationChance: 0.9,
+          precipitationIntensity: 2.5,
+        })),
+      },
+    };
+
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes(`/${cSummary.lat}/${cSummary.lon}`)) {
+        return new Response(JSON.stringify(snowSummaryForecast), { status: 200 });
+      }
+      if (url.includes(`/${cHourly.lat}/${cHourly.lon}`)) {
+        return new Response(JSON.stringify(hourlyFallbackForecast), { status: 200 });
+      }
+      return new Response(JSON.stringify(untypedHourlyForecast), { status: 200 });
+    });
+
+    await worker.scheduled(
+      { scheduledTime: now } as ScheduledEvent,
+      harness.env,
+      {} as ExecutionContext
+    );
+
+    const gridLogs = entries.filter((e) => e.event === 'cron.grid_precip');
+    expect(gridLogs).toHaveLength(3);
+
+    expect(gridLogs).toContainEqual(
+      expect.objectContaining({
+        event: 'cron.grid_precip',
+        level: 'info',
+        precip: 'wintry',
+        source: 'nextHourSummary',
+        summary: ['clear', 'snow'],
+      })
+    );
+    expect(gridLogs).toContainEqual(
+      expect.objectContaining({
+        event: 'cron.grid_precip',
+        level: 'info',
+        precip: 'wintry',
+        source: 'hourly',
+        summary: null,
+        hourlyPrecipitationType: 'snow',
+        hourlyConditionCode: 'HeavySnow',
+      })
+    );
+    expect(gridLogs).toContainEqual(
+      expect.objectContaining({
+        event: 'cron.grid_precip',
+        level: 'info',
+        precip: 'rain',
+        source: 'default',
+        summary: null,
+      })
+    );
   });
 });

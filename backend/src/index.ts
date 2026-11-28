@@ -8,11 +8,12 @@ import {
   Precip,
   SummaryPeriod,
   WeatherKitForecast,
+  WeatherKitHour,
 } from './types';
 import { LegacyRecord, readActivityTokens, readCoverage, gridCenter, toGridKey } from './grid';
 import { fetchForecast } from './weatherkit';
 import { formatError, isTimeoutError, logError, logInfo, logWarn } from './logger';
-import { nextHourMinutes } from './nextHour';
+import { nextHourMinutes, SYNTHESIZED_LOOKBACK_MINUTES } from './nextHour';
 import { CRON_PERIOD_MINUTES } from './scheduling';
 import {
   APNsError,
@@ -121,11 +122,37 @@ export function isInQuietHours(device: DeviceRegistration, at: Date): boolean {
 }
 
 // WeatherKit condition strings that should render with the wintry treatment.
-// The WeatherKit REST API documents forecastHourly.summary[].condition as
-// its PrecipitationType enum: clear, precipitation, rain, snow, sleet, hail,
-// mixed — lowercase bare nouns, confirmed live. This is an exact match on the
-// four with ice in them; everything else, documented or not, is rain.
-const WINTRY_CONDITIONS = new Set(['snow', 'sleet', 'hail', 'mixed']);
+// Both `forecastNextHour.summary[].condition` and
+// `forecastHourly.hours[].precipitationType` use the WeatherKit REST API
+// PrecipitationType enum (clear, precipitation, rain, snow, sleet, hail,
+// mixed), while `forecastHourly.hours[].conditionCode` uses the PascalCase
+// WeatherCondition enum (Snow, HeavySnow, Flurries, SunFlurries, BlowingSnow,
+// Blizzard, Sleet, Hail, WintryMix, FreezingDrizzle, FreezingRain).
+// Normalizing casing and separators lets one exact-membership table classify
+// both datasets cleanly while treating everything else as rain.
+const WINTRY_CONDITIONS = new Set([
+  'snow',
+  'sleet',
+  'hail',
+  'mixed',
+  'wintry',
+  'wintrymix',
+  'freezingrain',
+  'freezingdrizzle',
+  'flurries',
+  'sunflurries',
+  'blowingsnow',
+  'heavysnow',
+  'blizzard',
+]);
+
+const HOUR_MS = 3_600_000;
+
+function isWintryCondition(value: string | undefined): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase().replace(/[\s_-]+/g, '');
+  return normalized.length > 0 && WINTRY_CONDITIONS.has(normalized);
+}
 
 // Server-side copy, kept in step with `precip`. Without this the widget would
 // draw a snowflake next to the word "rain".
@@ -142,14 +169,26 @@ function copyFor(precip: Precip) {
   };
 }
 
+export type PrecipSource = 'nextHourSummary' | 'hourly' | 'default';
+
+export interface PrecipClassification {
+  precip: Precip;
+  source: PrecipSource;
+  summary: (string | undefined)[] | null;
+  hourlyPrecipitationType?: string;
+  hourlyConditionCode?: string;
+}
+
 // Reads the precipitation type out of forecastNextHour's summary rollup for
-// the moment a push is about.
+// the moment a push is about, falling back to the matching forecastHourly
+// reading when forecastNextHour.summary is absent or empty (e.g. regions
+// outside WeatherKit's minute-forecast coverage).
 //
 // The per-minute entries carry only chance and intensity, so the summary is the
-// sole source of type in this dataset. Every field is treated as possibly
-// absent: if Apple changes the schema, or the summary contains only "clear",
-// this returns 'rain' — both the old behaviour and the right default for a rain
-// app. It never throws.
+// sole source of type in forecastNextHour. Every field is treated as possibly
+// absent: if Apple changes the schema, or neither dataset carries a wintry
+// condition, this returns 'rain' — both the old behaviour and the right default
+// for a rain app. It never throws.
 //
 // `at` is the start of the minute the push describes — the first wet minute on
 // the rain-start path — and resolves to the first non-clear period from the
@@ -166,13 +205,52 @@ function copyFor(precip: Precip) {
 // Confirmed against live responses on 2026-07-27 (see the spec in
 // docs/superpowers/specs/): the field is real, values are lowercase bare nouns,
 // periods run in chronological order.
-export function precipFromForecast(forecast: WeatherKitForecast, at?: string): Precip {
-  const summary = forecast.forecastHourly?.summary;
-  if (!summary?.length) return 'rain';
+export function classifyForecastPrecip(
+  forecast: WeatherKitForecast,
+  at?: string,
+  now: number = Date.now()
+): PrecipClassification {
+  const summaryPeriods = forecast.forecastNextHour?.summary;
+  const summary = summaryPeriods ? summaryPeriods.map((s) => s.condition) : null;
 
-  const condition = periodFor(summary, at)?.condition;
-  if (!condition) return 'rain';
-  return WINTRY_CONDITIONS.has(condition) ? 'wintry' : 'rain';
+  if (summaryPeriods && summaryPeriods.length > 0) {
+    const condition = periodFor(summaryPeriods, at)?.condition;
+    return {
+      precip: isWintryCondition(condition) ? 'wintry' : 'rain',
+      source: 'nextHourSummary',
+      summary,
+    };
+  }
+
+  const hours = forecast.forecastHourly?.hours;
+  if (hours && hours.length > 0) {
+    const hour = hourFor(hours, at, now);
+    if (hour && (hour.precipitationType !== undefined || hour.conditionCode !== undefined)) {
+      const wintry =
+        isWintryCondition(hour.precipitationType) || isWintryCondition(hour.conditionCode);
+      return {
+        precip: wintry ? 'wintry' : 'rain',
+        source: 'hourly',
+        summary,
+        hourlyPrecipitationType: hour.precipitationType,
+        hourlyConditionCode: hour.conditionCode,
+      };
+    }
+  }
+
+  return {
+    precip: 'rain',
+    source: 'default',
+    summary,
+  };
+}
+
+export function precipFromForecast(
+  forecast: WeatherKitForecast,
+  at?: string,
+  now: number = Date.now()
+): Precip {
+  return classifyForecastPrecip(forecast, at, now).precip;
 }
 
 function periodFor(summary: SummaryPeriod[], at: string | undefined): SummaryPeriod | undefined {
@@ -186,7 +264,68 @@ function periodFor(summary: SummaryPeriod[], at: string | undefined): SummaryPer
       if (start <= target) covering = i;
     });
   }
-  return summary.slice(covering).find((period) => period.condition && period.condition !== 'clear');
+  return summary
+    .slice(covering)
+    .find((period) => period.condition && period.condition.trim().toLowerCase() !== 'clear');
+}
+
+function hourFor(
+  hours: WeatherKitHour[],
+  at: string | undefined,
+  now: number
+): WeatherKitHour | undefined {
+  if (hours.length === 0) return undefined;
+
+  const starts = hours.map((hour) => Date.parse(hour.forecastStart));
+  const findContaining = (timestampMs: number): WeatherKitHour | undefined => {
+    for (let i = 0; i < hours.length; i += 1) {
+      const start = starts[i];
+      if (!Number.isNaN(start) && start <= timestampMs && timestampMs < start + HOUR_MS) {
+        return hours[i];
+      }
+    }
+    return undefined;
+  };
+
+  if (at !== undefined) {
+    const target = Date.parse(at);
+    return Number.isNaN(target) ? undefined : findContaining(target);
+  }
+
+  const current = findContaining(now);
+  if (current) {
+    // When precipitation ends right on an hour boundary, `now` has crossed
+    // into the dry hour while the synthesized lookback window still starts in
+    // the wet hour that just finished (see SYNTHESIZED_LOOKBACK_MINUTES).
+    // Check that lookback hour so the terminal "Snow ended" update keeps its
+    // wintry styling instead of reverting to "Rain ended".
+    const currentClear =
+      !isWet(current) &&
+      !isWintryCondition(current.precipitationType) &&
+      !isWintryCondition(current.conditionCode);
+    if (currentClear) {
+      const lookback = findContaining(now - SYNTHESIZED_LOOKBACK_MINUTES * 60_000);
+      if (lookback && lookback !== current && isWet(lookback)) {
+        return lookback;
+      }
+    }
+    return current;
+  }
+
+  // Fallback when no hour contains `now` (e.g. forecast starts on the next
+  // hour, or unit tests passing fixed timestamps): pick the earliest entry.
+  let earliestIndex = 0;
+  let earliestStart = starts[0];
+  for (let i = 1; i < hours.length; i += 1) {
+    if (
+      !Number.isNaN(starts[i]) &&
+      (Number.isNaN(earliestStart) || starts[i] < earliestStart)
+    ) {
+      earliestIndex = i;
+      earliestStart = starts[i];
+    }
+  }
+  return hours[earliestIndex];
 }
 
 function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -565,7 +704,8 @@ export default {
             ? Math.round((new Date(rainEnd.startTime).getTime() - now) / 60000)
             : undefined;
 
-          const precip = precipFromForecast(forecast, rainStart?.startTime);
+          const classification = classifyForecastPrecip(forecast, rainStart?.startTime, now);
+          const precip = classification.precip;
           const copy = copyFor(precip);
           // Logged so the summary schema can be checked against real responses
           // rather than trusted from Apple's docs — a wintry value has never yet
@@ -573,7 +713,14 @@ export default {
           logInfo('cron.grid_precip', {
             gridKey: grid.gridKey,
             precip,
-            summary: forecast.forecastHourly?.summary?.map((s) => s.condition) ?? null,
+            source: classification.source,
+            summary: classification.summary,
+            ...(classification.source === 'hourly'
+              ? {
+                  hourlyPrecipitationType: classification.hourlyPrecipitationType ?? null,
+                  hourlyConditionCode: classification.hourlyConditionCode ?? null,
+                }
+              : {}),
           });
 
           // At most one push per device per event type, deduped via KV. Both kinds
@@ -1443,7 +1590,7 @@ async function handleTestActivity(
 // `dryRun: true` skips the push, which makes this usable as a plain forecast
 // probe against any coordinate — no device has to exist there and nobody's
 // phone buzzes. That is the only way to answer "does WeatherKit actually
-// populate forecastHourly.summary[].condition, and with what values?", since
+// populate forecastNextHour.summary[].condition, and with what values?", since
 // the cron's own summary log only fires for a grid that already has a
 // registered device AND active precipitation. backend/test/probe-weatherkit-summary.sh
 // drives it.
@@ -1485,10 +1632,21 @@ async function handleTestCron(
     // The raw conditions, not just the derived value: if Apple renames a case
     // or ships one WINTRY_CONDITIONS does not know about, `precip` alone would
     // read as a confident "rain" and hide it.
-    const summary = forecast.forecastHourly?.summary?.map((s) => s.condition) ?? null;
+    const classification = classifyForecastPrecip(
+      forecast,
+      rainingNow ? undefined : rainStart?.startTime,
+      now
+    );
     const diagnostics = {
-      precip: precipFromForecast(forecast, rainingNow ? undefined : rainStart?.startTime),
-      summary,
+      precip: classification.precip,
+      precipSource: classification.source,
+      summary: classification.summary,
+      ...(classification.source === 'hourly'
+        ? {
+            hourlyPrecipitationType: classification.hourlyPrecipitationType ?? null,
+            hourlyConditionCode: classification.hourlyConditionCode ?? null,
+          }
+        : {}),
       dryRun,
     };
 

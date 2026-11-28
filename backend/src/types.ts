@@ -85,23 +85,21 @@ export interface WeatherKitMinute {
   precipitationIntensity: number;
 }
 
+export interface WeatherKitHour {
+  forecastStart: string;
+  precipitationChance: number;
+  /** mm/h, the same unit as a minute's. */
+  precipitationIntensity: number;
+  /** WeatherKit REST API HourWeather.precipitationType (e.g. "clear", "rain", "snow", "sleet", "hail", "mixed"). */
+  precipitationType?: string;
+  /** WeatherKit REST API HourWeather.conditionCode (e.g. "Snow", "HeavySnow", "Flurries", "FreezingRain", "WintryMix"). */
+  conditionCode?: string;
+}
+
 export interface WeatherKitForecast {
   /** Minute-by-minute for about the next hour. Regional: absent outside coverage. */
   forecastNextHour?: {
     minutes: WeatherKitMinute[];
-  };
-  /**
-   * Hourly readings, from the hour requested (see weatherkit.ts). Only the few
-   * around now are asked for; they stand in for forecastNextHour where
-   * WeatherKit has no minute forecast (see nextHour.ts).
-   */
-  forecastHourly?: {
-    hours: Array<{
-      forecastStart: string;
-      precipitationChance: number;
-      /** mm/h, the same unit as a minute's. */
-      precipitationIntensity: number;
-    }>;
     // Per-period rollup carrying the precipitation *type* ("clear", "rain",
     // "snow", "sleet", "hail", "mixed"). The per-minute entries only carry
     // chance and intensity, so this is the only place the type appears in the
@@ -109,6 +107,14 @@ export interface WeatherKitForecast {
     // already requests that dataset. Optional throughout: treated as absent
     // rather than trusted, so a schema change degrades to rain, never throws.
     summary?: SummaryPeriod[];
+  };
+  /**
+   * Hourly readings, from the hour requested (see weatherkit.ts). Only the few
+   * around now are asked for; they stand in for forecastNextHour where
+   * WeatherKit has no minute forecast (see nextHour.ts).
+   */
+  forecastHourly?: {
+    hours: WeatherKitHour[];
   };
 }
 

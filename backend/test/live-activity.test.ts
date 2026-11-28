@@ -10,7 +10,7 @@
 // and quietly turns a snowing card cyan.
 
 import { describe, expect, it, beforeAll, beforeEach, vi } from 'vitest';
-import worker, { precipFromForecast } from '../src/index';
+import worker, { classifyForecastPrecip, precipFromForecast } from '../src/index';
 import { DEVICE_RECORD_TTL_SECONDS } from '../src/abuse';
 import { Harness, coordsForCell, fakeToken, generateSigningKey, makeHarness } from './harness';
 
@@ -48,8 +48,7 @@ function forecast(
   wet: (i: number) => boolean,
   options: { firstMinuteOffsetMinutes?: number; summary?: SummaryPeriod[] } = {}
 ): {
-  forecastNextHour: { minutes: Minute[] };
-  forecastHourly?: { hours: []; summary?: SummaryPeriod[] };
+  forecastNextHour: { minutes: Minute[]; summary?: SummaryPeriod[] };
 } {
   const offset = (options.firstMinuteOffsetMinutes ?? 0) * 60_000;
   return {
@@ -59,8 +58,8 @@ function forecast(
         precipitationChance: wet(i) ? 0.9 : 0,
         precipitationIntensity: wet(i) ? 2 : 0,
       })),
+      ...(options.summary === undefined ? {} : { summary: options.summary }),
     },
-    ...(options.summary === undefined ? {} : { forecastHourly: { hours: [], summary: options.summary } }),
   };
 }
 
@@ -176,7 +175,7 @@ const justStopped = (summary?: SummaryPeriod[]) => (t: number) =>
 
 describe('precipFromForecast', () => {
   const withSummary = (summary?: SummaryPeriod[]) => ({
-    forecastHourly: { hours: [], ...(summary === undefined ? {} : { summary }) },
+    forecastNextHour: { minutes: [], ...(summary === undefined ? {} : { summary }) },
   });
 
   it('defaults to rain when the summary is missing, empty, or all clear', () => {
@@ -185,6 +184,16 @@ describe('precipFromForecast', () => {
     expect(precipFromForecast(withSummary([]))).toBe('rain');
     expect(precipFromForecast(withSummary([{ condition: 'clear' }]))).toBe('rain');
     expect(precipFromForecast(withSummary([{}]))).toBe('rain');
+    expect(classifyForecastPrecip({})).toEqual({
+      precip: 'rain',
+      source: 'default',
+      summary: null,
+    });
+    expect(classifyForecastPrecip(withSummary([]))).toEqual({
+      precip: 'rain',
+      source: 'default',
+      summary: [],
+    });
   });
 
   it('reads what is falling now, the first period, when given no event time', () => {
@@ -217,13 +226,202 @@ describe('precipFromForecast', () => {
     expect(precipFromForecast(withSummary([{ condition: 'clear' }]), at)).toBe('rain');
   });
 
-  it('exact-matches the documented wintry conditions and treats everything else as rain', () => {
-    for (const c of ['snow', 'sleet', 'hail', 'mixed']) {
+  it('classifies documented wintry conditions as wintry and everything else as rain', () => {
+    for (const c of [
+      'snow',
+      'sleet',
+      'hail',
+      'mixed',
+      'wintry',
+      'wintryMix',
+      'WintryMix',
+      'freezingRain',
+      'FreezingRain',
+      'freezingDrizzle',
+      'flurries',
+      'blowingSnow',
+      'heavySnow',
+      'Blizzard',
+      'Snow',
+    ]) {
       expect(precipFromForecast(withSummary([{ condition: c }])), c).toBe('wintry');
     }
-    for (const c of ['rain', 'precipitation', 'Snow']) {
+    for (const c of ['clear', 'rain', 'precipitation', 'drizzle', 'HeavyRain', 'Cloudy']) {
       expect(precipFromForecast(withSummary([{ condition: c }])), c).toBe('rain');
     }
+  });
+
+  it('falls back to forecastHourly.hours precipitationType and conditionCode when forecastNextHour is absent or empty', () => {
+    const hour0 = Date.UTC(2026, 0, 10, 8, 0, 0);
+    const hour = (offset: number) => new Date(hour0 + offset * 3_600_000).toISOString();
+
+    // Outside minute coverage: upcoming snow hour matched by `at` via precipitationType.
+    const hourlySnow = {
+      forecastHourly: {
+        hours: [
+          {
+            forecastStart: hour(0),
+            precipitationChance: 0,
+            precipitationIntensity: 0,
+            precipitationType: 'clear',
+            conditionCode: 'Cloudy',
+          },
+          {
+            forecastStart: hour(1),
+            precipitationChance: 0.9,
+            precipitationIntensity: 2.5,
+            precipitationType: 'snow',
+            conditionCode: 'HeavySnow',
+          },
+          {
+            forecastStart: hour(2),
+            precipitationChance: 0.8,
+            precipitationIntensity: 1.5,
+            precipitationType: 'rain',
+            conditionCode: 'Rain',
+          },
+        ],
+      },
+    };
+    expect(classifyForecastPrecip(hourlySnow, hour(1), hour0 + 30 * 60_000)).toEqual({
+      precip: 'wintry',
+      source: 'hourly',
+      summary: null,
+      hourlyPrecipitationType: 'snow',
+      hourlyConditionCode: 'HeavySnow',
+    });
+    expect(precipFromForecast(hourlySnow, hour(2), hour0 + 30 * 60_000)).toBe('rain');
+    // Currently in clear hour (no `at`): reads current hour, not later snow.
+    expect(precipFromForecast(hourlySnow, undefined, hour0 + 30 * 60_000)).toBe('rain');
+    // Currently in snow hour (no `at`): reads current hour as wintry.
+    expect(precipFromForecast(hourlySnow, undefined, hour0 + 75 * 60_000)).toBe('wintry');
+
+    // Empty forecastNextHour.summary also falls back to forecastHourly.hours.
+    expect(
+      classifyForecastPrecip(
+        { forecastNextHour: { minutes: [], summary: [] }, ...hourlySnow },
+        hour(1),
+        hour0 + 30 * 60_000
+      )
+    ).toEqual({
+      precip: 'wintry',
+      source: 'hourly',
+      summary: [],
+      hourlyPrecipitationType: 'snow',
+      hourlyConditionCode: 'HeavySnow',
+    });
+
+    // conditionCode alone (e.g. FreezingRain with precipitationType='rain', or Flurries with no precipitationType).
+    for (const code of ['Snow', 'HeavySnow', 'Flurries', 'BlowingSnow', 'FreezingRain', 'FreezingDrizzle', 'WintryMix', 'Sleet', 'Hail', 'Blizzard']) {
+      const forecastWithCode = {
+        forecastHourly: {
+          hours: [
+            {
+              forecastStart: hour(0),
+              precipitationChance: 0.9,
+              precipitationIntensity: 2,
+              precipitationType: 'rain',
+              conditionCode: code,
+            },
+          ],
+        },
+      };
+      expect(precipFromForecast(forecastWithCode, hour(0), hour0 + 10 * 60_000), code).toBe('wintry');
+    }
+
+    // precipitationType alone (sleet/hail/mixed/snow) with no conditionCode.
+    for (const type of ['snow', 'sleet', 'hail', 'mixed']) {
+      const forecastWithType = {
+        forecastHourly: {
+          hours: [
+            {
+              forecastStart: hour(0),
+              precipitationChance: 0.9,
+              precipitationIntensity: 2,
+              precipitationType: type,
+            },
+          ],
+        },
+      };
+      expect(precipFromForecast(forecastWithType, hour(0), hour0 + 10 * 60_000), type).toBe('wintry');
+    }
+
+    // Missing hourly precipitationType and conditionCode safely degrades to rain.
+    const hourlyUntyped = {
+      forecastHourly: {
+        hours: [
+          {
+            forecastStart: hour(0),
+            precipitationChance: 0.9,
+            precipitationIntensity: 2,
+          },
+        ],
+      },
+    };
+    expect(classifyForecastPrecip(hourlyUntyped, hour(0), hour0 + 10 * 60_000)).toEqual({
+      precip: 'rain',
+      source: 'default',
+      summary: null,
+    });
+  });
+
+  it('prefers forecastNextHour.summary over forecastHourly.hours when both are present', () => {
+    const hour0 = Date.UTC(2026, 0, 10, 8, 0, 0);
+    const forecastBoth = {
+      forecastNextHour: {
+        minutes: [],
+        summary: [{ startTime: new Date(hour0).toISOString(), condition: 'rain' }],
+      },
+      forecastHourly: {
+        hours: [
+          {
+            forecastStart: new Date(hour0).toISOString(),
+            precipitationChance: 0.9,
+            precipitationIntensity: 2,
+            precipitationType: 'snow',
+            conditionCode: 'HeavySnow',
+          },
+        ],
+      },
+    };
+    expect(classifyForecastPrecip(forecastBoth, undefined, hour0 + 10 * 60_000)).toEqual({
+      precip: 'rain',
+      source: 'nextHourSummary',
+      summary: ['rain'],
+    });
+  });
+
+  it('keeps wintry classification on the lookback hour when hourly snow just ended on the hour boundary', () => {
+    const hour0 = Date.UTC(2026, 0, 10, 10, 0, 0);
+    const hour = (offset: number) => new Date(hour0 + offset * 3_600_000).toISOString();
+    const hourlyEnded = {
+      forecastHourly: {
+        hours: [
+          {
+            forecastStart: hour(0),
+            precipitationChance: 0.9,
+            precipitationIntensity: 2.5,
+            precipitationType: 'snow',
+            conditionCode: 'Snow',
+          },
+          {
+            forecastStart: hour(1),
+            precipitationChance: 0,
+            precipitationIntensity: 0,
+            precipitationType: 'clear',
+            conditionCode: 'Cloudy',
+          },
+        ],
+      },
+    };
+    // Tick at 11:00Z right as hour 10:00Z snow finishes: lookback (10:50Z) was wet snow.
+    expect(classifyForecastPrecip(hourlyEnded, undefined, hour0 + 3_600_000)).toEqual({
+      precip: 'wintry',
+      source: 'hourly',
+      summary: null,
+      hourlyPrecipitationType: 'snow',
+      hourlyConditionCode: 'Snow',
+    });
   });
 });
 
@@ -543,7 +741,34 @@ describe('steady rain with no dry minute in the forecast', () => {
     }));
 
     expect(captured.activityPushes).toHaveLength(1);
-    expect(captured.activityPushes[0].contentState).toMatchObject({ countdownTarget: null, heroText: 'Raining' });
+    expect(captured.activityPushes[0].contentState).toMatchObject({ countdownTarget: null, heroText: 'Raining', precip: 'rain' });
+  });
+
+  it('uses wintry copy and precip=wintry where WeatherKit has only a snowy hourly forecast', async () => {
+    const harness = makeHarness({ signingKey });
+    await plantWithActivity(harness, 1, Date.now());
+    const hour = 3_600_000;
+
+    const captured = await tick(harness, (t) => ({
+      forecastHourly: {
+        hours: [-1, 0, 1, 2].map((h) => ({
+          forecastStart: new Date(Math.floor(t / hour) * hour + h * hour).toISOString(),
+          precipitationChance: 0.9,
+          precipitationIntensity: 2.5,
+          precipitationType: 'snow',
+          conditionCode: 'HeavySnow',
+        })),
+      },
+    }));
+
+    expect(captured.activityPushes).toHaveLength(1);
+    expect(captured.activityPushes[0].contentState).toMatchObject({
+      statusText: 'Snowing now',
+      countdownTarget: null,
+      heroText: 'Snowing',
+      subRest: 'Snowing · ',
+      precip: 'wintry',
+    });
   });
 
   it('sends nothing to a device with no running Live Activity', async () => {
@@ -804,7 +1029,45 @@ describe('/test-cron dryRun', () => {
     );
 
     expect(result.status).toBe(200);
-    expect(await result.json()).toMatchObject({ result: 'no_forecast_data', precip: 'rain', summary: null });
+    expect(await result.json()).toMatchObject({
+      result: 'no_forecast_data',
+      precip: 'rain',
+      precipSource: 'default',
+      summary: null,
+    });
+  });
+
+  it('reports hourly fallback precipitation diagnostics when forecastNextHour is absent', async () => {
+    const harness = makeHarness({ signingKey });
+    harness.env.ADMIN_TOKEN = ADMIN;
+    const hour = 3_600_000;
+
+    const { result } = await capturing(
+      (t) => ({
+        forecastHourly: {
+          hours: [-1, 0, 1, 2].map((h) => ({
+            forecastStart: new Date(Math.floor(t / hour) * hour + h * hour).toISOString(),
+            precipitationChance: 0.85,
+            precipitationIntensity: 2.0,
+            precipitationType: 'sleet',
+            conditionCode: 'WintryMix',
+          })),
+        },
+      }),
+      () => worker.fetch(adminRequest('/test-cron', { ...body, dryRun: true }), harness.env)
+    );
+
+    expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({
+      ok: true,
+      result: 'rain_detected',
+      precip: 'wintry',
+      precipSource: 'hourly',
+      summary: null,
+      hourlyPrecipitationType: 'sleet',
+      hourlyConditionCode: 'WintryMix',
+      dryRun: true,
+    });
   });
 
   it('pushes the alert when not a dry run', async () => {
