@@ -13,7 +13,7 @@ import {
 import { LegacyRecord, readActivityTokens, readCoverage, gridCenter, toGridKey } from './grid';
 import { fetchForecast } from './weatherkit';
 import { formatError, isTimeoutError, logError, logInfo, logWarn } from './logger';
-import { nextHourMinutes, SYNTHESIZED_LOOKBACK_MINUTES } from './nextHour';
+import { nextHourMinutes, SYNTHESIZED_LOOKBACK_MINUTES, SYNTHESIZED_MINUTES } from './nextHour';
 import { CRON_PERIOD_MINUTES } from './scheduling';
 import {
   APNsError,
@@ -128,31 +128,23 @@ export function isInQuietHours(device: DeviceRegistration, at: Date): boolean {
 // mixed), while `forecastHourly.hours[].conditionCode` uses the PascalCase
 // WeatherCondition enum (Snow, HeavySnow, Flurries, SunFlurries, BlowingSnow,
 // Blizzard, Sleet, Hail, WintryMix, FreezingDrizzle, FreezingRain).
-// Normalizing casing and separators lets one exact-membership table classify
-// both datasets cleanly while treating everything else as rain.
-const WINTRY_CONDITIONS = new Set([
-  'snow',
-  'sleet',
-  'hail',
-  'mixed',
-  'wintry',
-  'wintrymix',
-  'freezingrain',
-  'freezingdrizzle',
-  'flurries',
-  'sunflurries',
-  'blowingsnow',
-  'heavysnow',
-  'blizzard',
+const WINTRY_PRECIPITATION_TYPES = new Set(['snow', 'sleet', 'hail', 'mixed']);
+
+const WINTRY_CONDITION_CODES = new Set([
+  'Snow',
+  'HeavySnow',
+  'Flurries',
+  'SunFlurries',
+  'BlowingSnow',
+  'Blizzard',
+  'Sleet',
+  'Hail',
+  'WintryMix',
+  'FreezingDrizzle',
+  'FreezingRain',
 ]);
 
 const HOUR_MS = 3_600_000;
-
-function isWintryCondition(value: string | undefined): boolean {
-  if (!value) return false;
-  const normalized = value.trim().toLowerCase().replace(/[\s_-]+/g, '');
-  return normalized.length > 0 && WINTRY_CONDITIONS.has(normalized);
-}
 
 // Server-side copy, kept in step with `precip`. Without this the widget would
 // draw a snowflake next to the word "rain".
@@ -216,7 +208,8 @@ export function classifyForecastPrecip(
   if (summaryPeriods && summaryPeriods.length > 0) {
     const condition = periodFor(summaryPeriods, at)?.condition;
     return {
-      precip: isWintryCondition(condition) ? 'wintry' : 'rain',
+      precip:
+        condition !== undefined && WINTRY_PRECIPITATION_TYPES.has(condition) ? 'wintry' : 'rain',
       source: 'nextHourSummary',
       summary,
     };
@@ -227,7 +220,9 @@ export function classifyForecastPrecip(
     const hour = hourFor(hours, at, now);
     if (hour && (hour.precipitationType !== undefined || hour.conditionCode !== undefined)) {
       const wintry =
-        isWintryCondition(hour.precipitationType) || isWintryCondition(hour.conditionCode);
+        (hour.precipitationType !== undefined &&
+          WINTRY_PRECIPITATION_TYPES.has(hour.precipitationType)) ||
+        (hour.conditionCode !== undefined && WINTRY_CONDITION_CODES.has(hour.conditionCode));
       return {
         precip: wintry ? 'wintry' : 'rain',
         source: 'hourly',
@@ -264,9 +259,7 @@ function periodFor(summary: SummaryPeriod[], at: string | undefined): SummaryPer
       if (start <= target) covering = i;
     });
   }
-  return summary
-    .slice(covering)
-    .find((period) => period.condition && period.condition.trim().toLowerCase() !== 'clear');
+  return summary.slice(covering).find((period) => period.condition && period.condition !== 'clear');
 }
 
 function hourFor(
@@ -292,40 +285,40 @@ function hourFor(
     return Number.isNaN(target) ? undefined : findContaining(target);
   }
 
+  const windowStart = now - SYNTHESIZED_LOOKBACK_MINUTES * 60_000;
+  const lastSample = now + (SYNTHESIZED_MINUTES - 1) * 60_000;
   const current = findContaining(now);
+  const lookback = findContaining(windowStart);
+
   if (current) {
     // When precipitation ends right on an hour boundary, `now` has crossed
     // into the dry hour while the synthesized lookback window still starts in
     // the wet hour that just finished (see SYNTHESIZED_LOOKBACK_MINUTES).
     // Check that lookback hour so the terminal "Snow ended" update keeps its
     // wintry styling instead of reverting to "Rain ended".
-    const currentClear =
-      !isWet(current) &&
-      !isWintryCondition(current.precipitationType) &&
-      !isWintryCondition(current.conditionCode);
-    if (currentClear) {
-      const lookback = findContaining(now - SYNTHESIZED_LOOKBACK_MINUTES * 60_000);
-      if (lookback && lookback !== current && isWet(lookback)) {
-        return lookback;
-      }
+    if (!isWet(current) && lookback && lookback !== current && isWet(lookback)) {
+      return lookback;
     }
     return current;
   }
 
-  // Fallback when no hour contains `now` (e.g. forecast starts on the next
-  // hour, or unit tests passing fixed timestamps): pick the earliest entry.
-  let earliestIndex = 0;
-  let earliestStart = starts[0];
-  for (let i = 1; i < hours.length; i += 1) {
+  if (lookback) return lookback;
+
+  let earliestIndex = -1;
+  let earliestStart = Infinity;
+  for (let i = 0; i < hours.length; i += 1) {
+    const start = starts[i];
     if (
-      !Number.isNaN(starts[i]) &&
-      (Number.isNaN(earliestStart) || starts[i] < earliestStart)
+      !Number.isNaN(start) &&
+      start <= lastSample &&
+      start + HOUR_MS > windowStart &&
+      start < earliestStart
     ) {
       earliestIndex = i;
-      earliestStart = starts[i];
+      earliestStart = start;
     }
   }
-  return hours[earliestIndex];
+  return earliestIndex >= 0 ? hours[earliestIndex] : undefined;
 }
 
 function json(body: unknown, status = 200, extraHeaders?: Record<string, string>): Response {
@@ -1630,8 +1623,8 @@ async function handleTestCron(
     const rainingNow = !!minutes?.length && isWet(minutes[0]);
 
     // The raw conditions, not just the derived value: if Apple renames a case
-    // or ships one WINTRY_CONDITIONS does not know about, `precip` alone would
-    // read as a confident "rain" and hide it.
+    // or ships one WINTRY_PRECIPITATION_TYPES / WINTRY_CONDITION_CODES does not
+    // know about, `precip` alone would read as a confident "rain" and hide it.
     const classification = classifyForecastPrecip(
       forecast,
       rainingNow ? undefined : rainStart?.startTime,
