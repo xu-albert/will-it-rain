@@ -344,9 +344,24 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
         )
     }
 
+    private static func confirmedDataPoints(in forecast: RainForecast) -> [ChartDataPoint] {
+        let unconfirmed = forecast.precipitationPeriods.filter { !$0.isConfirmed }
+        guard !unconfirmed.isEmpty else { return forecast.dataPoints }
+        return forecast.dataPoints.filter { point in
+            guard point.resolution == .hour,
+                  PrecipitationPeriod.isWet(
+                      probability: point.probability,
+                      millimetersPerHour: point.precipitationAmount
+                  ) else {
+                return true
+            }
+            return !unconfirmed.contains { $0.contains(point.date) }
+        }
+    }
+
     private static func nextHourMaxChancePercent(in forecast: RainForecast, at now: Date) -> Int {
         let horizon = now.addingTimeInterval(3600)
-        let relevant = forecast.dataPoints.filter { point in
+        let relevant = Self.confirmedDataPoints(in: forecast).filter { point in
             let pointEnd = point.date.addingTimeInterval(point.span)
             return pointEnd > now && point.date < horizon
         }
@@ -360,6 +375,7 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
         from forecast: RainForecast,
         at now: Date
     ) -> (buckets: [WatchTimelineBucket], midLabel: String, endLabel: String) {
+        let points = Self.confirmedDataPoints(in: forecast)
         let count = forecast.hasMinuteForecast ? 12 : 6
         let bucketSpan: TimeInterval = forecast.hasMinuteForecast ? 5 * 60 : 60 * 60
         let midLabel = forecast.hasMinuteForecast ? "+30m" : "+3h"
@@ -373,12 +389,12 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
             // doesn't bleed backwards into the "Now" bucket just because `now` is past :00.
             let overlapping: [ChartDataPoint]
             if forecast.hasMinuteForecast {
-                overlapping = forecast.dataPoints.filter { point in
+                overlapping = points.filter { point in
                     let pointEnd = point.date.addingTimeInterval(point.span)
                     return pointEnd > start && point.date < end
                 }
             } else {
-                overlapping = forecast.dataPoints.filter { point in
+                overlapping = points.filter { point in
                     let pointEnd = point.date.addingTimeInterval(point.span)
                     return point.date <= start && pointEnd > start
                 }

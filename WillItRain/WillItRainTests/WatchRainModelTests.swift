@@ -295,10 +295,18 @@ final class WatchRainModelTests: XCTestCase {
         let snap = WatchRainSnapshot.from(forecast: forecast, at: evalTime, timeZone: utc)
         XCTAssertEqual(snap.phase, .dry)
         XCTAssertEqual(snap.headline, "Dry for now")
+        XCTAssertEqual(snap.inlineText, "Dry · 0%")
+        XCTAssertEqual(snap.rectangularFooter, "Next hour · 0%")
+        XCTAssertTrue(snap.buckets.allSatisfy { !$0.isWet && $0.intensityLevel == 0 })
 
         let plan = WatchComplicationTimelineBuilder.buildPlan(from: forecast, at: evalTime, timeZone: utc)
         XCTAssertEqual(plan.entries.count, 5)
-        XCTAssertTrue(plan.entries.allSatisfy { $0.phase == .dry })
+        for entry in plan.entries {
+            XCTAssertEqual(entry.phase, .dry)
+            XCTAssertEqual(entry.inlineText, "Dry · 0%")
+            XCTAssertEqual(entry.rectangularFooter, "Next hour · 0%")
+            XCTAssertTrue(entry.buckets.allSatisfy { !$0.isWet && $0.intensityLevel == 0 })
+        }
     }
 
     // MARK: - Deterministic WidgetKit timeline builder
