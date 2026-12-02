@@ -102,6 +102,17 @@
 			);
 			target = 4CA000000000000000000005 /* WillItRainWidgets */;
 		};
+		4CA000000000000000000010 /* Exceptions for "Shared" folder in "WillItRainWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ForecastMerge.swift,
+				RainForecast.swift,
+				WatchRainModel.swift,
+				WatchSparklineView.swift,
+				WeatherService.swift,
+			);
+			target = 4CA000000000000000000005 /* WillItRainWidgets */;
+		};
 		4CC000000000000000000003 /* Exceptions for "WillItRainWatch" folder in "WillItRainWatch" target */ = {
 			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
 			membershipExceptions = (
@@ -140,6 +151,7 @@
 		4CA000000000000000000003 /* Shared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				4CA000000000000000000010 /* Exceptions for "Shared" folder in "WillItRainWidgets" target */,
 			);
 			path = Shared;
 			sourceTree = "<group>";

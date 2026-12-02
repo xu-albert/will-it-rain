@@ -78,7 +78,6 @@ final class WatchRainModelTests: XCTestCase {
         XCTAssertEqual(snap.shortStatus, "Dry for now")
         XCTAssertEqual(snap.inlineText, "Dry · 0%")
         XCTAssertEqual(snap.circularValue, "Dry")
-        XCTAssertEqual(snap.circularLabel, "0%")
         XCTAssertEqual(snap.cornerText, "Dry for now")
         XCTAssertNil(snap.windowSummary)
         XCTAssertNil(snap.gaugeProgress)
@@ -93,9 +92,8 @@ final class WatchRainModelTests: XCTestCase {
         let snap = WatchRainSnapshot.from(forecast: forecast, at: now, timeZone: utc)
 
         XCTAssertEqual(snap.phase, .dry)
-        XCTAssertEqual(snap.nextHourMaxChancePercent, 20)
         XCTAssertEqual(snap.inlineText, "Dry · 20%")
-        XCTAssertEqual(snap.circularLabel, "20%")
+        XCTAssertEqual(snap.rectangularFooter, "Next hour · 20%")
         XCTAssertEqual(snap.symbolName, "cloud.fill")
     }
 
@@ -110,8 +108,6 @@ final class WatchRainModelTests: XCTestCase {
         let snap = WatchRainSnapshot.from(forecast: forecast, at: now, timeZone: utc)
 
         XCTAssertEqual(snap.phase, .approachingSoon)
-        XCTAssertEqual(snap.minutesUntilChange, 18)
-        XCTAssertEqual(snap.durationMinutes, 25)
         XCTAssertEqual(snap.headline, "Rain in 18 min")
         XCTAssertEqual(snap.shortStatus, "Rain in 18 min")
         XCTAssertEqual(snap.detailLine, "Moderate · lasts 25 min")
@@ -126,8 +122,10 @@ final class WatchRainModelTests: XCTestCase {
 
         // Closer to rain onset fills the countdown gauge further
         let closer = WatchRainSnapshot.from(forecast: forecast, at: minute(13), timeZone: utc)
-        XCTAssertEqual(closer.minutesUntilChange, 5)
+        XCTAssertEqual(closer.headline, "Rain in 5 min")
         XCTAssertEqual(closer.inlineText, "Rain in 5m")
+        XCTAssertEqual(closer.date, minute(13))
+        XCTAssertEqual(closer.fetchedAt, now)
         XCTAssertGreaterThan(closer.gaugeProgress ?? 0, snap.gaugeProgress ?? 0)
     }
 
@@ -158,13 +156,11 @@ final class WatchRainModelTests: XCTestCase {
         let snap = WatchRainSnapshot.from(forecast: forecast, at: now, timeZone: utc)
 
         XCTAssertEqual(snap.phase, .precipitating)
-        XCTAssertEqual(snap.minutesUntilChange, 22)
         XCTAssertEqual(snap.headline, "Raining — clears in 22 min")
         XCTAssertEqual(snap.shortStatus, "Raining")
         XCTAssertEqual(snap.detailLine, "Clears in 22 min")
         XCTAssertEqual(snap.inlineText, "Rain · clears 22m")
         XCTAssertEqual(snap.circularValue, "22m")
-        XCTAssertEqual(snap.circularLabel, "END")
         XCTAssertEqual(snap.cornerText, "Clears in 22m")
         XCTAssertEqual(snap.windowSummary, "Stops ~10:22 · Heavy")
         XCTAssertEqual(snap.symbolName, "cloud.rain.fill")
@@ -184,8 +180,6 @@ final class WatchRainModelTests: XCTestCase {
         let snap = WatchRainSnapshot.from(forecast: forecast, at: now, timeZone: utc)
 
         XCTAssertEqual(snap.phase, .precipitating)
-        XCTAssertNil(snap.minutesUntilChange)
-        XCTAssertNil(snap.windowEnd)
         XCTAssertEqual(snap.headline, "Raining")
         XCTAssertEqual(snap.detailLine, "No break in next hour")
         XCTAssertEqual(snap.inlineText, "Rain now")
@@ -249,13 +243,62 @@ final class WatchRainModelTests: XCTestCase {
 
         XCTAssertFalse(snap.hasMinuteForecast)
         XCTAssertEqual(snap.phase, .approachingSoon)
-        XCTAssertEqual(snap.minutesUntilChange, 55)
+        XCTAssertEqual(snap.headline, "Rain in 55 min")
         XCTAssertEqual(snap.inlineText, "Rain in 55m")
         XCTAssertEqual(snap.buckets.count, 6)
         XCTAssertEqual(snap.trackMidLabel, "+3h")
         XCTAssertEqual(snap.trackEndLabel, "+6h")
         XCTAssertFalse(snap.buckets[0].isWet)
         XCTAssertTrue(snap.buckets[1].isWet)
+    }
+
+    func testUnconfirmedNowcastHorizonDoesNotTriggerCountdownOrMinuteCadence() {
+        let evalTime = minute(5)
+        let laggedMinutes: [ChartDataPoint] = (2..<62).map { m in
+            ChartDataPoint(
+                date: minute(m),
+                probability: 0,
+                intensity: .none,
+                type: .none,
+                precipitationAmount: 0,
+                resolution: .minute
+            )
+        }
+        let hourlyPoints: [ChartDataPoint] = (0..<6).map { h in
+            let isWet = h == 1
+            return ChartDataPoint(
+                date: now.addingTimeInterval(TimeInterval(h * 3600)),
+                probability: isWet ? 0.85 : 0,
+                intensity: isWet ? .moderate : .none,
+                type: isWet ? .rain : .none,
+                precipitationAmount: isWet ? 3.0 : 0,
+                resolution: .hour
+            )
+        }
+
+        let merged = ForecastMerge.merge(minute: laggedMinutes, hourly: hourlyPoints, now: evalTime)
+        let periods = PrecipitationPeriod.detect(in: merged.dataPoints)
+        XCTAssertEqual(periods.count, 1)
+        XCTAssertFalse(periods[0].isConfirmed)
+
+        let forecast = RainForecast(
+            dataPoints: merged.dataPoints,
+            precipitationPeriods: periods,
+            dailySummaries: [],
+            currentCondition: .cloudy,
+            currentType: .none,
+            locationName: "Seattle",
+            fetchedAt: evalTime,
+            hasMinuteForecast: merged.hasMinuteForecast
+        )
+
+        let snap = WatchRainSnapshot.from(forecast: forecast, at: evalTime, timeZone: utc)
+        XCTAssertEqual(snap.phase, .dry)
+        XCTAssertEqual(snap.headline, "Dry for now")
+
+        let plan = WatchComplicationTimelineBuilder.buildPlan(from: forecast, at: evalTime, timeZone: utc)
+        XCTAssertEqual(plan.entries.count, 5)
+        XCTAssertTrue(plan.entries.allSatisfy { $0.phase == .dry })
     }
 
     // MARK: - Deterministic WidgetKit timeline builder
@@ -291,22 +334,34 @@ final class WatchRainModelTests: XCTestCase {
         XCTAssertEqual(plan.nextRefreshDate, now.addingTimeInterval(60 * 60))
     }
 
-    // MARK: - Snapshot store
+    // MARK: - Forecast cache store
 
-    func testSnapshotStoreRoundTripsAndHonorsMaxAge() {
+    func testSnapshotStoreRoundTripsAdvancesCountdownsAndHonorsMaxAge() throws {
         let suiteName = "WatchRainModelTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
+        var wet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for m in 18..<43 {
+            wet[m] = (0.85, 3.0, .rain)
+        }
+        let forecast = makeForecast(minuteWet: wet)
         let store = WatchSnapshotStore(defaults: defaults)
-        let original = WatchRainSnapshot.placeholder(at: now)
-        store.save(original)
+        store.save(forecast)
 
-        XCTAssertEqual(store.load(maxAge: 3600, at: minute(30)), original)
-        XCTAssertNil(store.load(maxAge: 3600, at: minute(61)))
+        let cached = try XCTUnwrap(store.loadForecast(maxAge: 3600, at: minute(10)))
+        let fallbackPlan = WatchComplicationTimelineBuilder.buildPlan(from: cached, at: minute(10), timeZone: utc)
+        XCTAssertEqual(fallbackPlan.entries.count, 61)
+        XCTAssertEqual(fallbackPlan.entries[0].inlineText, "Rain in 8m")
+        XCTAssertEqual(fallbackPlan.entries[0].fetchedAt, now)
+        XCTAssertEqual(fallbackPlan.entries[0].date, minute(10))
+        XCTAssertEqual(fallbackPlan.entries[8].inlineText, "Rain · clears 25m")
+        XCTAssertEqual(fallbackPlan.entries[33].phase, .dry)
+
+        XCTAssertNil(store.loadForecast(maxAge: 3600, at: minute(61)))
 
         store.clear()
-        XCTAssertNil(store.load(maxAge: 3600, at: now))
+        XCTAssertNil(store.loadForecast(maxAge: 3600, at: now))
     }
 
     func testPlaceholderAndUnavailableSnapshotsAreWellFormed() {

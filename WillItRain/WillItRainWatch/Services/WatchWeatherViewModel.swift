@@ -40,8 +40,12 @@ final class WatchWeatherViewModel: ObservableObject {
                 case .authorizedWhenInUse, .authorizedAlways:
                     Task { await self.refresh() }
                 case .denied, .restricted:
+                    self.latestForecast = nil
+                    self.snapshotStore.clear()
                     self.state = .permissionNeeded(isDenied: true)
                 case .notDetermined:
+                    self.latestForecast = nil
+                    self.snapshotStore.clear()
                     self.state = .permissionNeeded(isDenied: false)
                 @unknown default:
                     break
@@ -51,8 +55,15 @@ final class WatchWeatherViewModel: ObservableObject {
     }
 
     func onAppear() async {
-        if let cached = snapshotStore.load(maxAge: 30 * 60) {
-            state = .loaded(snapshot: cached, isOfflineFallback: false)
+        let status = locationService.syncAuthorizationStatus()
+        let now = Date()
+        if status == .authorizedWhenInUse || status == .authorizedAlways,
+           let cached = snapshotStore.loadForecast(maxAge: 30 * 60, at: now) {
+            latestForecast = cached
+            state = .loaded(
+                snapshot: WatchRainSnapshot.from(forecast: cached, at: now),
+                isOfflineFallback: false
+            )
         }
         await refresh()
     }
@@ -64,9 +75,10 @@ final class WatchWeatherViewModel: ObservableObject {
     /// Re-evaluates the in-memory `RainForecast` at `now` so countdowns stay
     /// accurate while the app stays on screen without extra network calls.
     func tick(at now: Date = Date()) {
-        guard let forecast = latestForecast else { return }
+        guard case .loaded(_, let isOfflineFallback) = state,
+              let forecast = latestForecast else { return }
         let snapshot = WatchRainSnapshot.from(forecast: forecast, at: now)
-        state = .loaded(snapshot: snapshot, isOfflineFallback: false)
+        state = .loaded(snapshot: snapshot, isOfflineFallback: isOfflineFallback)
     }
 
     func refresh() async {
@@ -74,11 +86,15 @@ final class WatchWeatherViewModel: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        switch locationService.authorizationStatus {
+        switch locationService.syncAuthorizationStatus() {
         case .notDetermined:
+            latestForecast = nil
+            snapshotStore.clear()
             state = .permissionNeeded(isDenied: false)
             return
         case .denied, .restricted:
+            latestForecast = nil
+            snapshotStore.clear()
             state = .permissionNeeded(isDenied: true)
             return
         case .authorizedWhenInUse, .authorizedAlways:
@@ -100,14 +116,18 @@ final class WatchWeatherViewModel: ObservableObject {
             let now = Date()
             let snapshot = WatchRainSnapshot.from(forecast: forecast, at: now)
             latestForecast = forecast
-            snapshotStore.save(snapshot)
+            snapshotStore.save(forecast)
             state = .loaded(snapshot: snapshot, isOfflineFallback: false)
             WidgetCenter.shared.reloadAllTimelines()
         } catch let error as WatchLocationError {
             switch error {
             case .permissionNotDetermined:
+                latestForecast = nil
+                snapshotStore.clear()
                 state = .permissionNeeded(isDenied: false)
             case .permissionDenied:
+                latestForecast = nil
+                snapshotStore.clear()
                 state = .permissionNeeded(isDenied: true)
             case .noFix:
                 handleFetchFailure(message: error.localizedDescription)
@@ -118,9 +138,15 @@ final class WatchWeatherViewModel: ObservableObject {
     }
 
     private func handleFetchFailure(message: String) {
-        if let cached = snapshotStore.load(maxAge: 2 * 60 * 60) {
-            state = .loaded(snapshot: cached, isOfflineFallback: true)
+        let now = Date()
+        if let cached = snapshotStore.loadForecast(maxAge: 2 * 60 * 60, at: now) {
+            latestForecast = cached
+            state = .loaded(
+                snapshot: WatchRainSnapshot.from(forecast: cached, at: now),
+                isOfflineFallback: true
+            )
         } else {
+            latestForecast = nil
             state = .error(message)
         }
     }

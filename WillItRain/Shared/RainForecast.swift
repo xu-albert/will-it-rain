@@ -57,10 +57,10 @@ nonisolated enum PrecipitationIntensity: String, Comparable, Codable, Sendable {
     }
 }
 
-nonisolated struct ChartDataPoint: Identifiable, Sendable {
+nonisolated struct ChartDataPoint: Identifiable, Codable, Sendable {
     /// Which WeatherKit forecast a reading comes from, and how long a whole
     /// reading of it stands for.
-    nonisolated enum Resolution: Sendable {
+    nonisolated enum Resolution: String, Codable, Sendable {
         case minute
         case hour
 
@@ -70,6 +70,10 @@ nonisolated struct ChartDataPoint: Identifiable, Sendable {
             case .hour: return 3600
             }
         }
+    }
+
+    private nonisolated enum CodingKeys: String, CodingKey {
+        case date, probability, intensity, type, precipitationAmount, resolution, span
     }
 
     let id = UUID()
@@ -108,7 +112,11 @@ nonisolated struct ChartDataPoint: Identifiable, Sendable {
     }
 }
 
-nonisolated struct PrecipitationPeriod: Identifiable, Sendable {
+nonisolated struct PrecipitationPeriod: Identifiable, Codable, Sendable {
+    private nonisolated enum CodingKeys: String, CodingKey {
+        case start, end, type, peakIntensity, isConfirmed
+    }
+
     let id = UUID()
     let start: Date
     let end: Date
@@ -251,7 +259,11 @@ nonisolated enum WeatherCondition: String, CaseIterable, Codable, Sendable {
     }
 }
 
-nonisolated struct DaySummary: Identifiable, Sendable {
+nonisolated struct DaySummary: Identifiable, Codable, Sendable {
+    private nonisolated enum CodingKeys: String, CodingKey {
+        case date, precipChance, type, highTemp, lowTemp
+    }
+
     let id = UUID()
     let date: Date
     let precipChance: Double // 0–1
@@ -275,7 +287,7 @@ nonisolated struct DaySummary: Identifiable, Sendable {
     }
 }
 
-nonisolated struct RainForecast: Sendable {
+nonisolated struct RainForecast: Codable, Sendable {
     let dataPoints: [ChartDataPoint]
     let precipitationPeriods: [PrecipitationPeriod]
     let dailySummaries: [DaySummary]
@@ -317,6 +329,10 @@ nonisolated struct RainForecast: Sendable {
     /// and the charts.
     var confirmedPeriods: [PrecipitationPeriod] { precipitationPeriods.filter(\.isConfirmed) }
 
+    func currentConfirmedPrecipitationPeriod(at now: Date) -> PrecipitationPeriod? {
+        confirmedPeriods.first { $0.contains(now) }
+    }
+
     func nextConfirmedPrecipitationPeriod(at now: Date) -> PrecipitationPeriod? {
         confirmedPeriods.first { $0.start > now }
     }
@@ -329,7 +345,7 @@ nonisolated struct RainForecast: Sendable {
         // Currently precipitating
         if let current = currentPrecipitationPeriod(at: now) {
             let remaining = Int(current.end.timeIntervalSince(now) / 60)
-            let stopsIn = formatDuration(minutes: remaining)
+            let stopsIn = Self.formatDuration(minutes: remaining)
             switch current.type {
             case .rain: return ("Raining", "Stops in \(stopsIn)")
             case .snow: return ("Snowing", "Stops in \(stopsIn)")
@@ -343,9 +359,9 @@ nonisolated struct RainForecast: Sendable {
         // Precipitation coming
         if let next = nextPrecipitationPeriod(at: now) {
             let minutes = Int(next.start.timeIntervalSince(now) / 60)
-            let timeStr = formatDuration(minutes: minutes)
+            let timeStr = Self.formatDuration(minutes: minutes)
             let duration = Int(next.end.timeIntervalSince(next.start) / 60)
-            let durationStr = "Will last \(formatDuration(minutes: duration))"
+            let durationStr = "Will last \(Self.formatDuration(minutes: duration))"
             switch next.type {
             case .rain: return ("Rains in \(timeStr)", durationStr)
             case .snow: return ("Snows in \(timeStr)", durationStr)
@@ -392,7 +408,7 @@ nonisolated struct RainForecast: Sendable {
         return 60 * 60
     }
 
-    private func formatDuration(minutes: Int) -> String {
+    static func formatDuration(minutes: Int) -> String {
         if minutes < 60 {
             return "\(minutes) min"
         }

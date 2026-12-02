@@ -117,6 +117,8 @@ struct WatchComplicationEntryView: View {
                 Text(snapshot.circularValue)
                     .font(.system(size: 18, weight: .bold, design: .rounded))
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
                     .foregroundStyle(style.accent)
                     .widgetCurvesContent()
                     .widgetAccentable()

@@ -65,10 +65,6 @@ struct LAStyle {
         glyph: "snowflake"
     )
 
-    static func of(_ type: PrecipitationType) -> LAStyle {
-        type.isWintry ? .wintry : .rain
-    }
-
     #if canImport(ActivityKit)
     /// A missing `precip` means the payload predates the field — treat it as
     /// rain, which is exactly how those payloads rendered before.
@@ -78,10 +74,10 @@ struct LAStyle {
     #endif
 }
 
-/// The Dynamic Island's precipitation glyph (also reused by the watchOS companion
-/// app and complications). This slot is deliberately NOT the app icon: it says
-/// what the weather is doing, not whose app is saying it, which is why it turns
-/// into a snowflake on wintry precipitation.
+#if canImport(ActivityKit)
+/// The Dynamic Island's precipitation glyph. This slot is deliberately NOT the
+/// app icon: it says what the weather is doing, not whose app is saying it,
+/// which is why it turns into a snowflake on wintry precipitation.
 struct PrecipGlyph: View {
     let style: LAStyle
     let size: CGFloat
@@ -93,7 +89,6 @@ struct PrecipGlyph: View {
     }
 }
 
-#if canImport(ActivityKit)
 // MARK: - Lock screen
 
 struct LockScreenActivityView: View {

@@ -10,7 +10,6 @@ nonisolated struct WatchTimelineBucket: Codable, Equatable, Sendable, Identifiab
     let intensityLevel: Double
     let isWet: Bool
     let isWintry: Bool
-    let probability: Double
 
     var id: Int { index }
 }
@@ -31,20 +30,10 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
     }
 
     let date: Date
+    let fetchedAt: Date
     let phase: Phase
-    let precipType: PrecipitationType
-    let condition: WeatherCondition
     let locationName: String
     let hasMinuteForecast: Bool
-
-    /// Minutes until precipitation starts (when approaching) or clears (when
-    /// precipitating with an observed end in the forecast window).
-    let minutesUntilChange: Int?
-    let durationMinutes: Int?
-    let peakIntensity: PrecipitationIntensity
-    let nextHourMaxChancePercent: Int
-    let windowStart: Date?
-    let windowEnd: Date?
 
     // Watch app copy
     let headline: String
@@ -55,7 +44,6 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
     // Complication copy
     let inlineText: String
     let circularValue: String
-    let circularLabel: String
     let cornerText: String
     let rectangularFooter: String
 
@@ -75,18 +63,19 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
 
     // MARK: - Factory from RainForecast
 
+    static func activeConfirmedPeriod(in forecast: RainForecast, at now: Date) -> PrecipitationPeriod? {
+        forecast.currentConfirmedPrecipitationPeriod(at: now).flatMap { period in
+            Self.hasObservedEnd(for: period, in: forecast) && period.end <= now ? nil : period
+        }
+    }
+
     static func from(
         forecast: RainForecast,
         at now: Date,
         timeZone: TimeZone = .current
     ) -> WatchRainSnapshot {
-        // Match LiveActivityService's `$0.end > now` boundary: `PrecipitationPeriod.detect`
-        // stamps `end` at the first dry reading, so once `now` reaches an observed `end`
-        // the shower has cleared rather than remaining stuck at "<1m".
-        let current = forecast.currentPrecipitationPeriod(at: now).flatMap { period in
-            Self.hasObservedEnd(for: period, in: forecast) && period.end <= now ? nil : period
-        }
-        let next = forecast.nextPrecipitationPeriod(at: now)
+        let current = Self.activeConfirmedPeriod(in: forecast, at: now)
+        let next = forecast.nextConfirmedPrecipitationPeriod(at: now)
         let maxChancePercent = Self.nextHourMaxChancePercent(in: forecast, at: now)
         let (buckets, midLabel, endLabel) = Self.buildBuckets(from: forecast, at: now)
 
@@ -105,7 +94,6 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
             let windowSummary: String
             let inlineText: String
             let circularValue: String
-            let circularLabel: String
             let cornerText: String
             let rectangularFooter: String
             let gaugeProgress: Double?
@@ -119,7 +107,7 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                     cornerText = "Clears soon"
                     gaugeProgress = 0.05
                 } else {
-                    let dur = Self.formatDuration(minutes: remaining)
+                    let dur = RainForecast.formatDuration(minutes: remaining)
                     let compact = Self.compactDuration(minutes: remaining)
                     headline = "\(verb) — clears in \(dur)"
                     detailLine = "Clears in \(dur)"
@@ -128,7 +116,6 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                     cornerText = "Clears in \(compact)"
                     gaugeProgress = remaining <= 60 ? max(0.05, Double(remaining) / 60.0) : 1.0
                 }
-                circularLabel = "END"
                 windowSummary = "Stops ~\(stopTimeStr) · \(intensityWord)"
                 rectangularFooter = "Stops ~\(stopTimeStr) · \(intensityWord)"
             } else {
@@ -137,7 +124,6 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                 windowSummary = "Steady · \(intensityWord)"
                 inlineText = "\(shortNoun) now"
                 circularValue = "NOW"
-                circularLabel = shortNoun.uppercased()
                 cornerText = "\(verb) now"
                 rectangularFooter = "No break · \(intensityWord)"
                 gaugeProgress = 1.0
@@ -145,24 +131,16 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
 
             return WatchRainSnapshot(
                 date: now,
+                fetchedAt: forecast.fetchedAt,
                 phase: .precipitating,
-                precipType: current.type,
-                condition: forecast.currentCondition,
                 locationName: forecast.locationName,
                 hasMinuteForecast: forecast.hasMinuteForecast,
-                minutesUntilChange: remainingMinutes,
-                durationMinutes: remainingMinutes,
-                peakIntensity: current.peakIntensity,
-                nextHourMaxChancePercent: maxChancePercent,
-                windowStart: current.start,
-                windowEnd: hasObservedEnd ? current.end : nil,
                 headline: headline,
                 shortStatus: verb,
                 detailLine: detailLine,
                 windowSummary: windowSummary,
                 inlineText: inlineText,
                 circularValue: circularValue,
-                circularLabel: circularLabel,
                 cornerText: cornerText,
                 rectangularFooter: rectangularFooter,
                 gaugeProgress: gaugeProgress,
@@ -182,11 +160,11 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
             let intensityWord = next.peakIntensity == .none ? "Light" : next.peakIntensity.rawValue
             let startStr = Self.shortTime(next.start, timeZone: timeZone)
             let endStr = Self.shortTime(next.end, timeZone: timeZone)
-            let durationStr = Self.formatDuration(minutes: duration)
+            let durationStr = RainForecast.formatDuration(minutes: duration)
             let compactDur = Self.compactDuration(minutes: duration)
 
             if minutesUntil <= Self.approachingSoonWindowMinutes {
-                let startsStr = minutesUntil == 0 ? "soon" : "in \(Self.formatDuration(minutes: minutesUntil))"
+                let startsStr = minutesUntil == 0 ? "soon" : "in \(RainForecast.formatDuration(minutes: minutesUntil))"
                 let compactStarts = minutesUntil == 0 ? "<1m" : Self.compactDuration(minutes: minutesUntil)
                 let headline = minutesUntil == 0
                     ? "\(noun) starting"
@@ -199,24 +177,16 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
 
                 return WatchRainSnapshot(
                     date: now,
+                    fetchedAt: forecast.fetchedAt,
                     phase: .approachingSoon,
-                    precipType: next.type,
-                    condition: forecast.currentCondition,
                     locationName: forecast.locationName,
                     hasMinuteForecast: forecast.hasMinuteForecast,
-                    minutesUntilChange: minutesUntil,
-                    durationMinutes: duration,
-                    peakIntensity: next.peakIntensity,
-                    nextHourMaxChancePercent: maxChancePercent,
-                    windowStart: next.start,
-                    windowEnd: next.end,
                     headline: headline,
                     shortStatus: headline,
                     detailLine: "\(intensityWord) · lasts \(durationStr)",
                     windowSummary: "\(startStr)–\(endStr) · \(intensityWord)",
                     inlineText: inlineText,
                     circularValue: compactStarts,
-                    circularLabel: "IN",
                     cornerText: inlineText,
                     rectangularFooter: "\(intensityWord) · lasts \(compactDur)",
                     gaugeProgress: max(0.05, progress),
@@ -228,36 +198,27 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                 )
             } else {
                 let compactStarts = Self.compactDuration(minutes: minutesUntil)
-                let formattedStarts = Self.formatDuration(minutes: minutesUntil)
+                let formattedStarts = RainForecast.formatDuration(minutes: minutesUntil)
                 let withinTwelveHours = minutesUntil <= 12 * 60
                 let inlineText = withinTwelveHours
                     ? "Dry · \(shortNoun.lowercased()) \(compactStarts)"
                     : "Dry · \(maxChancePercent)%"
                 let circularValue = withinTwelveHours ? compactStarts : "Dry"
-                let circularLabel = withinTwelveHours ? shortNoun.uppercased() : "\(maxChancePercent)%"
                 let cornerText = withinTwelveHours ? "\(shortNoun) in \(compactStarts)" : "Dry for now"
                 let detailLine = "\(noun) in \(formattedStarts) · lasts \(durationStr)"
 
                 return WatchRainSnapshot(
                     date: now,
+                    fetchedAt: forecast.fetchedAt,
                     phase: .approachingLater,
-                    precipType: next.type,
-                    condition: forecast.currentCondition,
                     locationName: forecast.locationName,
                     hasMinuteForecast: forecast.hasMinuteForecast,
-                    minutesUntilChange: minutesUntil,
-                    durationMinutes: duration,
-                    peakIntensity: next.peakIntensity,
-                    nextHourMaxChancePercent: maxChancePercent,
-                    windowStart: next.start,
-                    windowEnd: next.end,
                     headline: "Dry for now",
                     shortStatus: "Dry for now",
                     detailLine: detailLine,
                     windowSummary: "\(startStr)–\(endStr) · \(intensityWord)",
                     inlineText: inlineText,
                     circularValue: circularValue,
-                    circularLabel: circularLabel,
                     cornerText: cornerText,
                     rectangularFooter: "\(shortNoun) in \(compactStarts) · \(compactDur)",
                     gaugeProgress: nil,
@@ -281,24 +242,16 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
 
         return WatchRainSnapshot(
             date: now,
+            fetchedAt: forecast.fetchedAt,
             phase: .dry,
-            precipType: .none,
-            condition: forecast.currentCondition,
             locationName: forecast.locationName,
             hasMinuteForecast: forecast.hasMinuteForecast,
-            minutesUntilChange: nil,
-            durationMinutes: nil,
-            peakIntensity: .none,
-            nextHourMaxChancePercent: maxChancePercent,
-            windowStart: nil,
-            windowEnd: nil,
             headline: "Dry for now",
             shortStatus: "Dry for now",
             detailLine: horizonText,
             windowSummary: nil,
             inlineText: "Dry · \(maxChancePercent)%",
             circularValue: "Dry",
-            circularLabel: "\(maxChancePercent)%",
             cornerText: "Dry for now",
             rectangularFooter: forecast.hasMinuteForecast
                 ? "Next hour · \(maxChancePercent)%"
@@ -327,30 +280,21 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                 index: index,
                 intensityLevel: level,
                 isWet: wet,
-                isWintry: false,
-                probability: wet ? 0.8 : 0.05
+                isWintry: false
             )
         }
         return WatchRainSnapshot(
             date: now,
+            fetchedAt: now,
             phase: .approachingSoon,
-            precipType: .rain,
-            condition: .cloudy,
             locationName: "Nearby",
             hasMinuteForecast: true,
-            minutesUntilChange: 18,
-            durationMinutes: 25,
-            peakIntensity: .moderate,
-            nextHourMaxChancePercent: 80,
-            windowStart: now.addingTimeInterval(18 * 60),
-            windowEnd: now.addingTimeInterval(43 * 60),
             headline: "Rain in 18 min",
             shortStatus: "Rain in 18 min",
             detailLine: "Moderate · lasts 25 min",
             windowSummary: "Moderate · 25 min",
             inlineText: "Rain in 18m",
             circularValue: "18m",
-            circularLabel: "IN",
             cornerText: "Rain in 18m",
             rectangularFooter: "Moderate · lasts 25m",
             gaugeProgress: 0.7,
@@ -362,30 +306,22 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
         )
     }
 
-    static func unavailable(at now: Date = Date(), reason: String = "Open app to update") -> WatchRainSnapshot {
+    static func unavailable(at now: Date = Date(), reason: String = "Unable to update") -> WatchRainSnapshot {
         let emptyBuckets = (0..<12).map {
-            WatchTimelineBucket(index: $0, intensityLevel: 0, isWet: false, isWintry: false, probability: 0)
+            WatchTimelineBucket(index: $0, intensityLevel: 0, isWet: false, isWintry: false)
         }
         return WatchRainSnapshot(
             date: now,
+            fetchedAt: now,
             phase: .unavailable,
-            precipType: .none,
-            condition: .clear,
             locationName: "",
             hasMinuteForecast: true,
-            minutesUntilChange: nil,
-            durationMinutes: nil,
-            peakIntensity: .none,
-            nextHourMaxChancePercent: 0,
-            windowStart: nil,
-            windowEnd: nil,
             headline: "Unavailable",
             shortStatus: "Gonna Rain?",
             detailLine: reason,
             windowSummary: nil,
             inlineText: "Gonna Rain?",
             circularValue: "--",
-            circularLabel: "RAIN",
             cornerText: "Gonna Rain?",
             rectangularFooter: reason,
             gaugeProgress: nil,
@@ -451,10 +387,8 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
             var isWet = false
             var isWintry = false
             var peakIntensity: PrecipitationIntensity = .none
-            var maxProb: Double = 0
 
             for point in overlapping {
-                if point.probability > maxProb { maxProb = point.probability }
                 let pointWet = PrecipitationPeriod.isWet(
                     probability: point.probability,
                     millimetersPerHour: point.precipitationAmount
@@ -482,8 +416,7 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                 index: idx,
                 intensityLevel: level,
                 isWet: isWet,
-                isWintry: isWintry,
-                probability: maxProb
+                isWintry: isWintry
             )
         }
 
@@ -532,20 +465,6 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
         }
     }
 
-    static func formatDuration(minutes: Int) -> String {
-        if minutes < 60 {
-            return "\(minutes) min"
-        }
-        let totalHours = minutes / 60
-        let remainder = minutes % 60
-        if totalHours >= 48 {
-            let days = totalHours / 24
-            let remHours = totalHours % 24
-            return remHours == 0 ? "\(days)d" : "\(days)d \(remHours)h"
-        }
-        return remainder == 0 ? "\(totalHours)h" : "\(totalHours)h \(remainder)m"
-    }
-
     static func compactDuration(minutes: Int) -> String {
         if minutes < 60 {
             return "\(minutes)m"
@@ -591,8 +510,8 @@ nonisolated enum WatchComplicationTimelineBuilder {
         at now: Date,
         timeZone: TimeZone = .current
     ) -> Plan {
-        let current = forecast.currentPrecipitationPeriod(at: now)
-        let next = forecast.nextPrecipitationPeriod(at: now)
+        let current = WatchRainSnapshot.activeConfirmedPeriod(in: forecast, at: now)
+        let next = forecast.nextConfirmedPrecipitationPeriod(at: now)
         let imminentThreshold: TimeInterval = 75 * 60
 
         let isImminent = current != nil
@@ -625,31 +544,32 @@ nonisolated enum WatchComplicationTimelineBuilder {
     }
 }
 
-// MARK: - Lightweight Snapshot Cache
+// MARK: - Per-Target Forecast Cache
 
-/// Persists the most recent `WatchRainSnapshot` to an injected `UserDefaults`
-/// so the watch app and complications can degrade gracefully when offline.
+/// Persists the most recent `RainForecast` to an injected `UserDefaults` within
+/// the calling target's own sandbox container (not shared across app and widget
+/// extension processes) so offline fallbacks can re-evaluate live countdowns at `now`.
 nonisolated final class WatchSnapshotStore: @unchecked Sendable {
     private let defaults: UserDefaults
     private let key: String
 
-    init(defaults: UserDefaults = .standard, key: String = "watch_rain_snapshot_v1") {
+    init(defaults: UserDefaults = .standard, key: String = "watch_rain_forecast_v1") {
         self.defaults = defaults
         self.key = key
     }
 
-    func save(_ snapshot: WatchRainSnapshot) {
-        guard let data = try? JSONEncoder().encode(snapshot) else { return }
+    func save(_ forecast: RainForecast) {
+        guard let data = try? JSONEncoder().encode(forecast) else { return }
         defaults.set(data, forKey: key)
     }
 
-    func load(maxAge: TimeInterval = 60 * 60, at now: Date = Date()) -> WatchRainSnapshot? {
+    func loadForecast(maxAge: TimeInterval = 60 * 60, at now: Date = Date()) -> RainForecast? {
         guard let data = defaults.data(forKey: key),
-              let snapshot = try? JSONDecoder().decode(WatchRainSnapshot.self, from: data) else {
+              let forecast = try? JSONDecoder().decode(RainForecast.self, from: data) else {
             return nil
         }
-        guard now.timeIntervalSince(snapshot.date) <= maxAge else { return nil }
-        return snapshot
+        guard now.timeIntervalSince(forecast.fetchedAt) <= maxAge else { return nil }
+        return forecast
     }
 
     func clear() {

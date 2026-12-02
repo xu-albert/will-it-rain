@@ -114,5 +114,20 @@ final class BuildProductTests: XCTestCase {
         XCTAssertEqual(widgetInfo["MinimumOSVersion"] as? String, "10.0")
         XCTAssertEqual(widgetInfo["NSWidgetWantsLocation"] as? Bool, true)
         XCTAssertNotNil(widgetInfo["NSLocationWhenInUseUsageDescription"])
+
+        let privacyURL = try XCTUnwrap(
+            widgetBundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"),
+            "PrivacyInfo.xcprivacy is missing from WillItRainWatchWidgets.appex"
+        )
+        let privacyData = try Data(contentsOf: privacyURL)
+        let privacyPlist = try XCTUnwrap(
+            try PropertyListSerialization.propertyList(from: privacyData, format: nil) as? [String: Any]
+        )
+        let accessedAPIs = try XCTUnwrap(privacyPlist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        let userDefaultsEntry = try XCTUnwrap(
+            accessedAPIs.first { $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategoryUserDefaults" }
+        )
+        let reasons = try XCTUnwrap(userDefaultsEntry["NSPrivacyAccessedAPITypeReasons"] as? [String])
+        XCTAssertTrue(reasons.contains("CA92.1"))
     }
 }

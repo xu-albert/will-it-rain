@@ -1,9 +1,11 @@
 import Combine
 import SwiftUI
+import WeatherKit
 
 struct WatchContentView: View {
     @StateObject private var viewModel = WatchWeatherViewModel()
     @Environment(\.scenePhase) private var scenePhase
+    @State private var showAttribution = false
 
     private let uiTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
@@ -36,6 +38,9 @@ struct WatchContentView: View {
             if phase == .active {
                 Task { await viewModel.refresh() }
             }
+        }
+        .sheet(isPresented: $showAttribution) {
+            WatchWeatherAttributionSheet()
         }
     }
 
@@ -168,7 +173,7 @@ struct WatchContentView: View {
                 .font(.system(size: 14, weight: .semibold))
                 .foregroundStyle(style.accent)
             VStack(alignment: .leading, spacing: 1) {
-                Text(snapshot.phase == .precipitating ? "Current window" : "Next rain window")
+                Text(snapshot.phase == .precipitating ? "Current window" : "Next window")
                     .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.55))
                 Text(summary)
@@ -189,18 +194,23 @@ struct WatchContentView: View {
 
     private func footerRow(snapshot: WatchRainSnapshot) -> some View {
         HStack {
-            HStack(spacing: 3) {
-                Image(systemName: "apple.logo")
-                    .font(.system(size: 10))
-                Text("Weather")
-                    .font(.system(size: 10, weight: .medium))
+            Button {
+                showAttribution = true
+            } label: {
+                HStack(spacing: 3) {
+                    Image(systemName: "apple.logo")
+                        .font(.system(size: 10))
+                    Text("Weather")
+                        .font(.system(size: 10, weight: .medium))
+                }
+                .foregroundStyle(.white.opacity(0.55))
             }
-            .foregroundStyle(.white.opacity(0.55))
-            .accessibilityLabel("Apple Weather")
+            .buttonStyle(.plain)
+            .accessibilityLabel("Apple Weather. Legal attribution.")
 
             Spacer()
 
-            Text(updatedTimeString(snapshot.date))
+            Text(updatedTimeString(snapshot.fetchedAt))
                 .font(.system(size: 10, weight: .regular))
                 .monospacedDigit()
                 .foregroundStyle(.white.opacity(0.45))
@@ -307,5 +317,44 @@ struct WatchContentView: View {
         let f = DateFormatter()
         f.timeStyle = .short
         return f.string(from: date)
+    }
+}
+
+private struct WatchWeatherAttributionSheet: View {
+    @State private var legalText: String?
+    @State private var legalURL = URL(string: "https://weatherkit.apple.com/legal-attribution.html")!
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 4) {
+                    Image(systemName: "apple.logo")
+                        .font(.system(size: 13))
+                    Text("Weather")
+                        .font(.system(size: 13, weight: .semibold))
+                }
+                .foregroundStyle(.white)
+
+                Text(legalText ?? "Weather data provided by Apple Weather.")
+                    .font(.system(size: 11))
+                    .foregroundStyle(.white.opacity(0.8))
+
+                Link(destination: legalURL) {
+                    Text(legalURL.absoluteString)
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(LAStyle.rain.accent)
+                }
+                .buttonStyle(.plain)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 8)
+        }
+        .task {
+            if let attribution = try? await WeatherKit.WeatherService.shared.attribution {
+                legalText = attribution.legalAttributionText
+                legalURL = attribution.legalPageURL
+            }
+        }
     }
 }

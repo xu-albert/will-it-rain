@@ -40,8 +40,11 @@ final class WatchLocationService: NSObject, ObservableObject {
         manager.delegate = self
     }
 
-    var lastKnownLocation: CLLocation? {
-        manager.location
+    @discardableResult
+    func syncAuthorizationStatus() -> CLAuthorizationStatus {
+        let status = manager.authorizationStatus
+        authorizationStatus = status
+        return status
     }
 
     func requestPermission() {
@@ -50,8 +53,7 @@ final class WatchLocationService: NSObject, ObservableObject {
     }
 
     func currentLocation() async throws -> CLLocation {
-        let status = manager.authorizationStatus
-        authorizationStatus = status
+        let status = syncAuthorizationStatus()
 
         switch status {
         case .denied, .restricted:
@@ -115,9 +117,26 @@ extension WatchLocationService: CLLocationManagerDelegate {
         }
     }
 
+    nonisolated static func mapLocationError(_ error: Error) -> Error {
+        if let clError = error as? CLError {
+            switch clError.code {
+            case .denied:
+                return WatchLocationError.permissionDenied
+            case .locationUnknown:
+                return WatchLocationError.noFix
+            default:
+                return clError
+            }
+        }
+        return error
+    }
+
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let status = manager.authorizationStatus
+        let mapped = Self.mapLocationError(error)
         Task { @MainActor in
-            self.resumeWaiters(with: .failure(error))
+            self.authorizationStatus = status
+            self.resumeWaiters(with: .failure(mapped))
         }
     }
 }

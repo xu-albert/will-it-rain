@@ -40,7 +40,10 @@ private final class ComplicationLocationFetcher: NSObject, CLLocationManagerDele
                 try? await Task.sleep(for: .seconds(6))
                 guard let self, let pending = self.continuation else { return }
                 self.continuation = nil
-                if let fallback = self.manager.location {
+                let status = self.manager.authorizationStatus
+                if status != .authorizedWhenInUse && status != .authorizedAlways {
+                    pending.resume(throwing: ComplicationLocationError.unauthorized)
+                } else if let fallback = self.manager.location {
                     pending.resume(returning: fallback)
                 } else {
                     pending.resume(throwing: ComplicationLocationError.unavailable)
@@ -62,13 +65,19 @@ private final class ComplicationLocationFetcher: NSObject, CLLocationManagerDele
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        let status = manager.authorizationStatus
+        let isDenied = (error as? CLError)?.code == .denied
+            || status == .denied
+            || status == .restricted
         Task { @MainActor in
             guard let pending = self.continuation else { return }
             self.continuation = nil
-            if let fallback = manager.location {
+            if isDenied {
+                pending.resume(throwing: ComplicationLocationError.unauthorized)
+            } else if let fallback = manager.location {
                 pending.resume(returning: fallback)
             } else {
-                pending.resume(throwing: error)
+                pending.resume(throwing: ComplicationLocationError.unavailable)
             }
         }
     }
@@ -87,7 +96,9 @@ nonisolated struct WatchComplicationProvider: TimelineProvider {
             completion(WatchRainComplicationEntry(snapshot: WatchRainSnapshot.placeholder(at: now)))
             return
         }
-        let snapshot = store.load(maxAge: 60 * 60, at: now) ?? WatchRainSnapshot.placeholder(at: now)
+        let snapshot = store.loadForecast(maxAge: 60 * 60, at: now)
+            .map { WatchRainSnapshot.from(forecast: $0, at: now) }
+            ?? WatchRainSnapshot.placeholder(at: now)
         completion(WatchRainComplicationEntry(snapshot: snapshot))
     }
 
@@ -101,12 +112,11 @@ nonisolated struct WatchComplicationProvider: TimelineProvider {
                 let weatherService = WeatherService()
                 let forecast = try await weatherService.fetch(location: location, locationName: "")
                 let plan = WatchComplicationTimelineBuilder.buildPlan(from: forecast, at: now)
-                if let first = plan.entries.first {
-                    store.save(first)
-                }
+                store.save(forecast)
                 let entries = plan.entries.map(WatchRainComplicationEntry.init)
                 completion(Timeline(entries: entries, policy: .after(plan.nextRefreshDate)))
             } catch ComplicationLocationError.unauthorized {
+                store.clear()
                 let fallback = WatchRainSnapshot.unavailable(at: now, reason: "Enable Location")
                 let timeline = Timeline(
                     entries: [WatchRainComplicationEntry(snapshot: fallback)],
@@ -114,13 +124,18 @@ nonisolated struct WatchComplicationProvider: TimelineProvider {
                 )
                 completion(timeline)
             } catch {
-                let fallback = store.load(maxAge: 2 * 60 * 60, at: now)
-                    ?? WatchRainSnapshot.unavailable(at: now, reason: "Open app")
-                let timeline = Timeline(
-                    entries: [WatchRainComplicationEntry(snapshot: fallback)],
-                    policy: .after(now.addingTimeInterval(15 * 60))
-                )
-                completion(timeline)
+                if let cached = store.loadForecast(maxAge: 2 * 60 * 60, at: now) {
+                    let plan = WatchComplicationTimelineBuilder.buildPlan(from: cached, at: now)
+                    let entries = plan.entries.map(WatchRainComplicationEntry.init)
+                    completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
+                } else {
+                    let fallback = WatchRainSnapshot.unavailable(at: now, reason: "Offline")
+                    let timeline = Timeline(
+                        entries: [WatchRainComplicationEntry(snapshot: fallback)],
+                        policy: .after(now.addingTimeInterval(15 * 60))
+                    )
+                    completion(timeline)
+                }
             }
         }
     }
