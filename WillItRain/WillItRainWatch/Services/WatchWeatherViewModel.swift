@@ -55,10 +55,11 @@ final class WatchWeatherViewModel: ObservableObject {
     }
 
     func onAppear() async {
-        let status = locationService.syncAuthorizationStatus()
+        if applyUnauthorizedStateIfNeeded() {
+            return
+        }
         let now = Date()
-        if status == .authorizedWhenInUse || status == .authorizedAlways,
-           let cached = snapshotStore.loadForecast(maxAge: 30 * 60, at: now) {
+        if let cached = snapshotStore.loadForecast(maxAge: 30 * 60, at: now) {
             latestForecast = cached
             state = .loaded(
                 snapshot: WatchRainSnapshot.from(forecast: cached, at: now),
@@ -86,21 +87,8 @@ final class WatchWeatherViewModel: ObservableObject {
         isRefreshing = true
         defer { isRefreshing = false }
 
-        switch locationService.syncAuthorizationStatus() {
-        case .notDetermined:
-            latestForecast = nil
-            snapshotStore.clear()
-            state = .permissionNeeded(isDenied: false)
+        if applyUnauthorizedStateIfNeeded() {
             return
-        case .denied, .restricted:
-            latestForecast = nil
-            snapshotStore.clear()
-            state = .permissionNeeded(isDenied: true)
-            return
-        case .authorizedWhenInUse, .authorizedAlways:
-            break
-        @unknown default:
-            break
         }
 
         if case .error = state {
@@ -113,8 +101,10 @@ final class WatchWeatherViewModel: ObservableObject {
             let location = try await locationService.currentLocation()
             let name = await locationService.reverseGeocode(location)
             let forecast = try await weatherService.fetch(location: location, locationName: name)
-            let now = Date()
-            let snapshot = WatchRainSnapshot.from(forecast: forecast, at: now)
+            if applyUnauthorizedStateIfNeeded() {
+                return
+            }
+            let snapshot = WatchRainSnapshot.from(forecast: forecast, at: forecast.fetchedAt)
             latestForecast = forecast
             snapshotStore.save(forecast)
             state = .loaded(snapshot: snapshot, isOfflineFallback: false)
@@ -137,7 +127,29 @@ final class WatchWeatherViewModel: ObservableObject {
         }
     }
 
+    private func applyUnauthorizedStateIfNeeded() -> Bool {
+        switch locationService.syncAuthorizationStatus() {
+        case .notDetermined:
+            latestForecast = nil
+            snapshotStore.clear()
+            state = .permissionNeeded(isDenied: false)
+            return true
+        case .denied, .restricted:
+            latestForecast = nil
+            snapshotStore.clear()
+            state = .permissionNeeded(isDenied: true)
+            return true
+        case .authorizedWhenInUse, .authorizedAlways:
+            return false
+        @unknown default:
+            return false
+        }
+    }
+
     private func handleFetchFailure(message: String) {
+        if applyUnauthorizedStateIfNeeded() {
+            return
+        }
         let now = Date()
         if let cached = snapshotStore.loadForecast(maxAge: 2 * 60 * 60, at: now) {
             latestForecast = cached

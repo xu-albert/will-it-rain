@@ -108,12 +108,21 @@ extension WatchLocationService: CLLocationManagerDelegate {
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        let status = manager.authorizationStatus
         Task { @MainActor in
-            guard let location = locations.first else {
-                self.resumeWaiters(with: .failure(WatchLocationError.noFix))
-                return
+            self.authorizationStatus = status
+            switch status {
+            case .denied, .restricted:
+                self.resumeWaiters(with: .failure(WatchLocationError.permissionDenied))
+            case .notDetermined:
+                self.resumeWaiters(with: .failure(WatchLocationError.permissionNotDetermined))
+            default:
+                guard let location = locations.first else {
+                    self.resumeWaiters(with: .failure(WatchLocationError.noFix))
+                    return
+                }
+                self.resumeWaiters(with: .success(location))
             }
-            self.resumeWaiters(with: .success(location))
         }
     }
 
