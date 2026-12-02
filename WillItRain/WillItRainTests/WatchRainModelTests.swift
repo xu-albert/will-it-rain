@@ -233,6 +233,33 @@ final class WatchRainModelTests: XCTestCase {
         XCTAssertEqual(snap.cornerText, "Dry for now")
     }
 
+    func testOpenEndedUpcomingPeriodsOmitUnknownEndAndDuration() {
+        let laterForecast = makeForecast(hourlyWet: [23: (0.8, 1.5, .rain)], hours: 24)
+        let laterSnap = WatchRainSnapshot.from(forecast: laterForecast, at: now, timeZone: utc)
+
+        XCTAssertEqual(laterSnap.phase, .approachingLater)
+        XCTAssertEqual(laterSnap.detailLine, "Rain in 23h")
+        XCTAssertEqual(laterSnap.windowSummary, "Starts ~9:00 · Light")
+        XCTAssertEqual(laterSnap.rectangularFooter, "Rain in 23h")
+
+        var minuteWet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for m in 25..<60 {
+            minuteWet[m] = (0.85, 3.0, .rain)
+        }
+        var hourlyWet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for h in 1..<6 {
+            hourlyWet[h] = (0.85, 3.0, .rain)
+        }
+        let soonForecast = makeForecast(minuteWet: minuteWet, hourlyWet: hourlyWet, hours: 6)
+        let soonSnap = WatchRainSnapshot.from(forecast: soonForecast, at: now, timeZone: utc)
+
+        XCTAssertEqual(soonSnap.phase, .approachingSoon)
+        XCTAssertEqual(soonSnap.headline, "Rain in 25 min")
+        XCTAssertEqual(soonSnap.detailLine, "Moderate")
+        XCTAssertEqual(soonSnap.windowSummary, "Starts ~10:25 · Moderate")
+        XCTAssertEqual(soonSnap.rectangularFooter, "Moderate")
+    }
+
     // MARK: - Sparkline buckets & hourly fallback
 
     func testSparklineBucketsReflectIntensityLevels() {

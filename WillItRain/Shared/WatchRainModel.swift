@@ -154,14 +154,21 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
 
         if let next {
             let minutesUntil = max(0, Int(next.start.timeIntervalSince(now) / 60))
-            let duration = max(1, Int(next.end.timeIntervalSince(next.start) / 60))
+            let hasObservedEnd = Self.hasObservedEnd(for: next, in: forecast)
+            let duration: Int? = hasObservedEnd
+                ? max(1, Int(next.end.timeIntervalSince(next.start) / 60))
+                : nil
             let noun = Self.noun(for: next.type)
             let shortNoun = Self.shortNoun(for: next.type)
             let intensityWord = next.peakIntensity == .none ? "Light" : next.peakIntensity.rawValue
             let startStr = Self.shortTime(next.start, timeZone: timeZone)
-            let endStr = Self.shortTime(next.end, timeZone: timeZone)
-            let durationStr = RainForecast.formatDuration(minutes: duration)
-            let compactDur = Self.compactDuration(minutes: duration)
+            let windowSummary: String
+            if hasObservedEnd {
+                let endStr = Self.shortTime(next.end, timeZone: timeZone)
+                windowSummary = "\(startStr)–\(endStr) · \(intensityWord)"
+            } else {
+                windowSummary = "Starts ~\(startStr) · \(intensityWord)"
+            }
 
             if minutesUntil <= Self.approachingSoonWindowMinutes {
                 let startsStr = minutesUntil == 0 ? "soon" : "in \(RainForecast.formatDuration(minutes: minutesUntil))"
@@ -174,6 +181,10 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                     : "\(shortNoun) in \(compactStarts)"
                 let progress = Double(Self.approachingSoonWindowMinutes - min(Self.approachingSoonWindowMinutes, minutesUntil))
                     / Double(Self.approachingSoonWindowMinutes)
+                let detailLine = duration.map { "\(intensityWord) · lasts \(RainForecast.formatDuration(minutes: $0))" }
+                    ?? intensityWord
+                let rectangularFooter = duration.map { "\(intensityWord) · lasts \(Self.compactDuration(minutes: $0))" }
+                    ?? intensityWord
 
                 return WatchRainSnapshot(
                     date: now,
@@ -183,12 +194,12 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                     hasMinuteForecast: forecast.hasMinuteForecast,
                     headline: headline,
                     shortStatus: headline,
-                    detailLine: "\(intensityWord) · lasts \(durationStr)",
-                    windowSummary: "\(startStr)–\(endStr) · \(intensityWord)",
+                    detailLine: detailLine,
+                    windowSummary: windowSummary,
                     inlineText: inlineText,
                     circularValue: compactStarts,
                     cornerText: inlineText,
-                    rectangularFooter: "\(intensityWord) · lasts \(compactDur)",
+                    rectangularFooter: rectangularFooter,
                     gaugeProgress: max(0.05, progress),
                     symbolName: next.type.isWintry ? "snowflake" : "drop.fill",
                     isWintry: next.type.isWintry,
@@ -205,7 +216,10 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                     : "Dry · \(maxChancePercent)%"
                 let circularValue = withinTwelveHours ? compactStarts : "Dry"
                 let cornerText = withinTwelveHours ? "\(shortNoun) in \(compactStarts)" : "Dry for now"
-                let detailLine = "\(noun) in \(formattedStarts) · lasts \(durationStr)"
+                let detailLine = duration.map { "\(noun) in \(formattedStarts) · lasts \(RainForecast.formatDuration(minutes: $0))" }
+                    ?? "\(noun) in \(formattedStarts)"
+                let rectangularFooter = duration.map { "\(shortNoun) in \(compactStarts) · \(Self.compactDuration(minutes: $0))" }
+                    ?? "\(shortNoun) in \(compactStarts)"
 
                 return WatchRainSnapshot(
                     date: now,
@@ -216,11 +230,11 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                     headline: "Dry for now",
                     shortStatus: "Dry for now",
                     detailLine: detailLine,
-                    windowSummary: "\(startStr)–\(endStr) · \(intensityWord)",
+                    windowSummary: windowSummary,
                     inlineText: inlineText,
                     circularValue: circularValue,
                     cornerText: cornerText,
-                    rectangularFooter: "\(shortNoun) in \(compactStarts) · \(compactDur)",
+                    rectangularFooter: rectangularFooter,
                     gaugeProgress: nil,
                     symbolName: "umbrella.fill",
                     isWintry: next.type.isWintry,

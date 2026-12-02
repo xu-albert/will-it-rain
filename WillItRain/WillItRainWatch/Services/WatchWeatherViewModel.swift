@@ -101,6 +101,7 @@ final class WatchWeatherViewModel: ObservableObject {
             let location = try await locationService.currentLocation()
             let name = await locationService.reverseGeocode(location)
             let forecast = try await weatherService.fetch(location: location, locationName: name)
+            guard !Task.isCancelled else { return }
             if applyUnauthorizedStateIfNeeded() {
                 return
             }
@@ -123,6 +124,9 @@ final class WatchWeatherViewModel: ObservableObject {
                 handleFetchFailure(message: error.localizedDescription)
             }
         } catch {
+            if error is CancellationError || (error as? URLError)?.code == .cancelled || Task.isCancelled {
+                return
+            }
             handleFetchFailure(message: "Unable to load forecast. Check your connection.")
         }
     }
@@ -147,6 +151,7 @@ final class WatchWeatherViewModel: ObservableObject {
     }
 
     private func handleFetchFailure(message: String) {
+        guard !Task.isCancelled else { return }
         if applyUnauthorizedStateIfNeeded() {
             return
         }
