@@ -187,6 +187,25 @@ final class WatchRainModelTests: XCTestCase {
         XCTAssertEqual(snap.cornerText, "Raining now")
     }
 
+    func testNighttimePrecipitationClearingShowsMoonIcon() {
+        var rainWet: [Int: (Double, Double, PrecipitationType)] = [:]
+        var snowWet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for m in 0..<15 {
+            rainWet[m] = (0.9, 2.0, .rain)
+            snowWet[m] = (0.9, 1.5, .snow)
+        }
+
+        let rainForecast = makeForecast(minuteWet: rainWet, condition: .rainingNight)
+        let clearedRain = WatchRainSnapshot.from(forecast: rainForecast, at: minute(20), timeZone: utc)
+        XCTAssertEqual(clearedRain.phase, .dry)
+        XCTAssertEqual(clearedRain.symbolName, "moon.stars.fill")
+
+        let snowForecast = makeForecast(minuteWet: snowWet, condition: .snowingNight)
+        let clearedSnow = WatchRainSnapshot.from(forecast: snowForecast, at: minute(20), timeZone: utc)
+        XCTAssertEqual(clearedSnow.phase, .dry)
+        XCTAssertEqual(clearedSnow.symbolName, "moon.stars.fill")
+    }
+
     // MARK: - Approaching later (> 60 min)
 
     func testRainThreeHoursOutShowsDryForNowWithUpcomingWindow() {

@@ -236,8 +236,8 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
         let drySymbol: String
         switch forecast.currentCondition {
         case .cloudy: drySymbol = "cloud.fill"
-        case .night: drySymbol = "moon.stars.fill"
-        default: drySymbol = "sun.max.fill"
+        case .night, .rainingNight, .snowingNight: drySymbol = "moon.stars.fill"
+        case .clear, .raining, .snowing: drySymbol = "sun.max.fill"
         }
 
         return WatchRainSnapshot(

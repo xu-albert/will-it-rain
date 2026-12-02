@@ -101,8 +101,13 @@ extension WatchLocationService: CLLocationManagerDelegate {
         let status = manager.authorizationStatus
         Task { @MainActor in
             self.authorizationStatus = status
-            if status == .denied || status == .restricted {
+            switch status {
+            case .denied, .restricted:
                 self.resumeWaiters(with: .failure(WatchLocationError.permissionDenied))
+            case .notDetermined:
+                self.resumeWaiters(with: .failure(WatchLocationError.permissionNotDetermined))
+            default:
+                break
             }
         }
     }
@@ -142,7 +147,15 @@ extension WatchLocationService: CLLocationManagerDelegate {
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
         let status = manager.authorizationStatus
-        let mapped = Self.mapLocationError(error)
+        let mapped: Error
+        switch status {
+        case .denied, .restricted:
+            mapped = WatchLocationError.permissionDenied
+        case .notDetermined:
+            mapped = WatchLocationError.permissionNotDetermined
+        default:
+            mapped = Self.mapLocationError(error)
+        }
         Task { @MainActor in
             self.authorizationStatus = status
             self.resumeWaiters(with: .failure(mapped))

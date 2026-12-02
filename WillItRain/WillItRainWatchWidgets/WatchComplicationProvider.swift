@@ -58,6 +58,15 @@ private final class ComplicationLocationFetcher: NSObject, CLLocationManagerDele
         }
     }
 
+    nonisolated func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+        let authorized = isLocationAuthorized(manager.authorizationStatus)
+        Task { @MainActor in
+            guard !authorized, let pending = self.continuation else { return }
+            self.continuation = nil
+            pending.resume(throwing: ComplicationLocationError.unauthorized)
+        }
+    }
+
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let authorized = isLocationAuthorized(manager.authorizationStatus)
         Task { @MainActor in
