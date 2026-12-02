@@ -40,6 +40,24 @@ jobs:
             CODE_SIGNING_ALLOWED=NO \
             CODE_SIGNING_REQUIRED=NO
 
+      - name: Build (watchOS Simulator & Device, unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project WillItRain/WillItRain.xcodeproj \
+            -scheme WillItRainWatch \
+            -destination 'generic/platform=watchOS Simulator' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+          xcodebuild build \
+            -project WillItRain/WillItRain.xcodeproj \
+            -scheme WillItRainWatch \
+            -destination 'generic/platform=watchOS' \
+            -derivedDataPath DerivedData \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
       - name: Test (iPhone 17 Pro simulator, headless)
         run: |
           set -o pipefail

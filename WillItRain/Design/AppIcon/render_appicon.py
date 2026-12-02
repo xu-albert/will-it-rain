@@ -25,6 +25,9 @@ RASTERISER = os.path.join(HERE, "rasterise.swift")
 OUT = os.path.abspath(
     os.path.join(HERE, "..", "..", "WillItRain", "Assets.xcassets", "AppIcon.appiconset")
 )
+WATCH_OUT = os.path.abspath(
+    os.path.join(HERE, "..", "..", "WillItRainWatch", "Assets.xcassets", "AppIcon.appiconset")
+)
 
 # Every pixel size iOS asks an iPhone or iPad app icon for. Named by pixel
 # dimension so one file serves every slot that wants those pixels (e.g. 120 is
@@ -88,9 +91,11 @@ def assert_opaque(paths):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    os.makedirs(WATCH_OUT, exist_ok=True)
 
     targets = [(size, os.path.join(OUT, f"AppIcon-{size}.png")) for size in PIXEL_SIZES]
     targets.append((MARKETING_PIXELS, os.path.join(OUT, MARKETING + ".png")))
+    targets.append((MARKETING_PIXELS, os.path.join(WATCH_OUT, MARKETING + ".png")))
     specs = [f"{size}:{path}" for size, path in targets]
     written = [path for _, path in targets]
 

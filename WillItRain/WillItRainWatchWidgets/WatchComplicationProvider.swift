@@ -1,0 +1,127 @@
+import CoreLocation
+import Foundation
+import WidgetKit
+
+nonisolated struct WatchRainComplicationEntry: TimelineEntry, Sendable {
+    let snapshot: WatchRainSnapshot
+
+    var date: Date { snapshot.date }
+}
+
+private enum ComplicationLocationError: Error {
+    case unauthorized
+    case unavailable
+}
+
+@MainActor
+private final class ComplicationLocationFetcher: NSObject, CLLocationManagerDelegate {
+    private let manager = CLLocationManager()
+    private var continuation: CheckedContinuation<CLLocation, Error>?
+
+    func fetchLocation(now: Date = Date()) async throws -> CLLocation {
+        let status = manager.authorizationStatus
+        guard status == .authorizedWhenInUse || status == .authorizedAlways else {
+            throw ComplicationLocationError.unauthorized
+        }
+
+        // Prefer a recent CoreLocation fix to avoid waking GPS in a widget refresh.
+        if let cached = manager.location, now.timeIntervalSince(cached.timestamp) <= 15 * 60 {
+            return cached
+        }
+
+        manager.desiredAccuracy = kCLLocationAccuracyKilometer
+        manager.delegate = self
+
+        return try await withCheckedThrowingContinuation { continuation in
+            self.continuation = continuation
+            self.manager.requestLocation()
+
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(6))
+                guard let self, let pending = self.continuation else { return }
+                self.continuation = nil
+                if let fallback = self.manager.location {
+                    pending.resume(returning: fallback)
+                } else {
+                    pending.resume(throwing: ComplicationLocationError.unavailable)
+                }
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
+        Task { @MainActor in
+            guard let pending = self.continuation else { return }
+            self.continuation = nil
+            if let location = locations.first {
+                pending.resume(returning: location)
+            } else {
+                pending.resume(throwing: ComplicationLocationError.unavailable)
+            }
+        }
+    }
+
+    nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
+        Task { @MainActor in
+            guard let pending = self.continuation else { return }
+            self.continuation = nil
+            if let fallback = manager.location {
+                pending.resume(returning: fallback)
+            } else {
+                pending.resume(throwing: error)
+            }
+        }
+    }
+}
+
+nonisolated struct WatchComplicationProvider: TimelineProvider {
+    private let store = WatchSnapshotStore()
+
+    func placeholder(in context: Context) -> WatchRainComplicationEntry {
+        WatchRainComplicationEntry(snapshot: WatchRainSnapshot.placeholder(at: Date()))
+    }
+
+    func getSnapshot(in context: Context, completion: @escaping (WatchRainComplicationEntry) -> Void) {
+        let now = Date()
+        if context.isPreview {
+            completion(WatchRainComplicationEntry(snapshot: WatchRainSnapshot.placeholder(at: now)))
+            return
+        }
+        let snapshot = store.load(maxAge: 60 * 60, at: now) ?? WatchRainSnapshot.placeholder(at: now)
+        completion(WatchRainComplicationEntry(snapshot: snapshot))
+    }
+
+    func getTimeline(in context: Context, completion: @escaping (Timeline<WatchRainComplicationEntry>) -> Void) {
+        let store = self.store
+        Task { @MainActor in
+            let now = Date()
+            do {
+                let fetcher = ComplicationLocationFetcher()
+                let location = try await fetcher.fetchLocation(now: now)
+                let weatherService = WeatherService()
+                let forecast = try await weatherService.fetch(location: location, locationName: "")
+                let plan = WatchComplicationTimelineBuilder.buildPlan(from: forecast, at: now)
+                if let first = plan.entries.first {
+                    store.save(first)
+                }
+                let entries = plan.entries.map(WatchRainComplicationEntry.init)
+                completion(Timeline(entries: entries, policy: .after(plan.nextRefreshDate)))
+            } catch ComplicationLocationError.unauthorized {
+                let fallback = WatchRainSnapshot.unavailable(at: now, reason: "Enable Location")
+                let timeline = Timeline(
+                    entries: [WatchRainComplicationEntry(snapshot: fallback)],
+                    policy: .after(now.addingTimeInterval(30 * 60))
+                )
+                completion(timeline)
+            } catch {
+                let fallback = store.load(maxAge: 2 * 60 * 60, at: now)
+                    ?? WatchRainSnapshot.unavailable(at: now, reason: "Open app")
+                let timeline = Timeline(
+                    entries: [WatchRainComplicationEntry(snapshot: fallback)],
+                    policy: .after(now.addingTimeInterval(15 * 60))
+                )
+                completion(timeline)
+            }
+        }
+    }
+}

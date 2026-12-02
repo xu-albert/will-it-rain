@@ -23,8 +23,8 @@ import Foundation
 /// not at anything the nowcast saw; `PrecipitationPeriod.detect` marks it
 /// unconfirmed and the alert gate leaves it alone. Pure so it can be tested at
 /// an explicit instant, without WeatherKit.
-enum ForecastMerge {
-    struct Result {
+nonisolated enum ForecastMerge {
+    nonisolated struct Result: Sendable {
         let dataPoints: [ChartDataPoint]
         /// False when there were no minute readings: the series is hourly
         /// readings from the one containing `now`.

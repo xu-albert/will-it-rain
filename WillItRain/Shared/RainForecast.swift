@@ -1,6 +1,6 @@
 import Foundation
 
-enum PrecipitationType: String {
+nonisolated enum PrecipitationType: String, Codable, Sendable {
     case rain = "Rain"
     case snow = "Snow"
     case hail = "Hail"
@@ -28,7 +28,7 @@ enum PrecipitationType: String {
     }
 }
 
-enum PrecipitationIntensity: String, Comparable {
+nonisolated enum PrecipitationIntensity: String, Comparable, Codable, Sendable {
     case none = "None"
     case light = "Light"
     case moderate = "Moderate"
@@ -57,10 +57,10 @@ enum PrecipitationIntensity: String, Comparable {
     }
 }
 
-struct ChartDataPoint: Identifiable {
+nonisolated struct ChartDataPoint: Identifiable, Sendable {
     /// Which WeatherKit forecast a reading comes from, and how long a whole
     /// reading of it stands for.
-    enum Resolution {
+    nonisolated enum Resolution: Sendable {
         case minute
         case hour
 
@@ -108,7 +108,7 @@ struct ChartDataPoint: Identifiable {
     }
 }
 
-struct PrecipitationPeriod: Identifiable {
+nonisolated struct PrecipitationPeriod: Identifiable, Sendable {
     let id = UUID()
     let start: Date
     let end: Date
@@ -217,7 +217,7 @@ struct PrecipitationPeriod: Identifiable {
     }
 }
 
-enum WeatherCondition: CaseIterable {
+nonisolated enum WeatherCondition: String, CaseIterable, Codable, Sendable {
     case clear
     case cloudy
     case raining
@@ -251,7 +251,7 @@ enum WeatherCondition: CaseIterable {
     }
 }
 
-struct DaySummary: Identifiable {
+nonisolated struct DaySummary: Identifiable, Sendable {
     let id = UUID()
     let date: Date
     let precipChance: Double // 0–1
@@ -275,7 +275,7 @@ struct DaySummary: Identifiable {
     }
 }
 
-struct RainForecast {
+nonisolated struct RainForecast: Sendable {
     let dataPoints: [ChartDataPoint]
     let precipitationPeriods: [PrecipitationPeriod]
     let dailySummaries: [DaySummary]

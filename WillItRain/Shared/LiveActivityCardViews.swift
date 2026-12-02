@@ -65,13 +65,35 @@ struct LAStyle {
         glyph: "snowflake"
     )
 
+    static func of(_ type: PrecipitationType) -> LAStyle {
+        type.isWintry ? .wintry : .rain
+    }
+
+    #if canImport(ActivityKit)
     /// A missing `precip` means the payload predates the field — treat it as
     /// rain, which is exactly how those payloads rendered before.
     static func of(_ state: RainActivityAttributes.ContentState) -> LAStyle {
         state.precip == .wintry ? .wintry : .rain
     }
+    #endif
 }
 
+/// The Dynamic Island's precipitation glyph (also reused by the watchOS companion
+/// app and complications). This slot is deliberately NOT the app icon: it says
+/// what the weather is doing, not whose app is saying it, which is why it turns
+/// into a snowflake on wintry precipitation.
+struct PrecipGlyph: View {
+    let style: LAStyle
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: style.glyph)
+            .font(.system(size: size))
+            .foregroundStyle(style.accent)
+    }
+}
+
+#if canImport(ActivityKit)
 // MARK: - Lock screen
 
 struct LockScreenActivityView: View {
@@ -198,22 +220,6 @@ struct CompactCountdownText: View {
     }
 }
 
-/// The Dynamic Island's precipitation glyph. This slot is deliberately NOT the
-/// app icon: it says what the weather is doing, not whose app is saying it,
-/// which is why it is the one that turns into a snowflake on a wintry activity.
-/// App identity lives on the lock-screen header badge only — see
-/// `LockScreenActivityView.headerRow`.
-struct PrecipGlyph: View {
-    let style: LAStyle
-    let size: CGFloat
-
-    var body: some View {
-        Image(systemName: style.glyph)
-            .font(.system(size: size))
-            .foregroundStyle(style.accent)
-    }
-}
-
 // MARK: - Slim track
 
 /// The thin Uber-style timeline: grey rail, cyan stretches where it rains,
@@ -301,3 +307,4 @@ struct SlimTrackView: View {
         }
     }
 }
+#endif

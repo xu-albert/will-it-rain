@@ -78,4 +78,41 @@ final class BuildProductTests: XCTestCase {
         XCTAssertFalse(short.isEmpty)
         XCTAssertFalse(build.isEmpty)
     }
+
+    func testWatchCompanionAppIsEmbeddedWithExpectedMetadata() throws {
+        let watchURL = Bundle.main.bundleURL
+            .appendingPathComponent("Watch")
+            .appendingPathComponent("WillItRainWatch.app")
+        let watchBundle = try XCTUnwrap(
+            Bundle(url: watchURL),
+            "WillItRainWatch.app is not embedded in Watch/ of the built iOS app"
+        )
+        let watchInfo = try XCTUnwrap(watchBundle.infoDictionary)
+        XCTAssertEqual(watchBundle.bundleIdentifier, "com.willitrain.WillItRain.watchkitapp")
+        XCTAssertEqual(watchInfo["CFBundleDisplayName"] as? String, "Gonna Rain?")
+        XCTAssertEqual(watchInfo["WKApplication"] as? Bool, true)
+        XCTAssertEqual(watchInfo["WKCompanionAppBundleIdentifier"] as? String, "com.willitrain.WillItRain")
+        XCTAssertEqual(watchInfo["MinimumOSVersion"] as? String, "10.0")
+        XCTAssertEqual(watchInfo["ITSAppUsesNonExemptEncryption"] as? Bool, false)
+        XCTAssertNotNil(watchInfo["NSLocationWhenInUseUsageDescription"])
+    }
+
+    func testWatchWidgetExtensionCarriesTheSameFloorAsTheWatchApp() throws {
+        let watchURL = Bundle.main.bundleURL
+            .appendingPathComponent("Watch")
+            .appendingPathComponent("WillItRainWatch.app")
+        let watchBundle = try XCTUnwrap(Bundle(url: watchURL))
+        let widgetURL = watchURL
+            .appendingPathComponent("PlugIns")
+            .appendingPathComponent("WillItRainWatchWidgets.appex")
+        let widgetBundle = try XCTUnwrap(
+            Bundle(url: widgetURL),
+            "WillItRainWatchWidgets.appex is not embedded in WillItRainWatch.app"
+        )
+        let widgetInfo = try XCTUnwrap(widgetBundle.infoDictionary)
+        XCTAssertEqual(widgetInfo["MinimumOSVersion"] as? String, watchBundle.infoDictionary?["MinimumOSVersion"] as? String)
+        XCTAssertEqual(widgetInfo["MinimumOSVersion"] as? String, "10.0")
+        XCTAssertEqual(widgetInfo["NSWidgetWantsLocation"] as? Bool, true)
+        XCTAssertNotNil(widgetInfo["NSLocationWhenInUseUsageDescription"])
+    }
 }
