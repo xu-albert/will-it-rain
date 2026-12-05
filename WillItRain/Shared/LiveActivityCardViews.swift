@@ -1,13 +1,16 @@
 import SwiftUI
 
-// The Live Activity's visual layer, shared by both targets.
+// The Live Activity's visual layer and shared rain/wintry palette.
 //
-// The widget extension renders these for real. The app compiles them too, so a
-// DEBUG harness can put the lock-screen card on screen and screenshot it —
-// otherwise the card is only reachable by locking the device, and `simctl` has
-// no lock command. Everything the wintry palette touches (the track, its glow,
-// the now-dot ring) lives on this card and nowhere in the Dynamic Island, so
-// without this the palette could only be checked by eye against a mockup.
+// `LACardPalette` and `LAStyle` are shared across the iOS and watchOS app and
+// widget targets. The ActivityKit views below (`#if canImport(ActivityKit)`)
+// are shared by the iOS app and widget extension: the widget renders them for
+// real, and the app compiles them too so a DEBUG harness can put the lock-screen
+// card on screen and screenshot it — otherwise the card is only reachable by
+// locking the device, and `simctl` has no lock command. Everything the wintry
+// palette touches (the track, its glow, the now-dot ring) lives on this card
+// and nowhere in the Dynamic Island, so without this the palette could only be
+// checked by eye against a mockup.
 //
 // Palette from docs/design/live-activity/rain-mockup-v3.html (rain) and
 // snow-mockup-v3.html variant W1b (wintry); the decision record is

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Render AppIcon.svg (the adopted `drift-scatter` mark) into the asset catalogue.
+"""Render AppIcon.svg (the adopted `drift-scatter` mark) into the asset catalogues.
 
 `AppIcon.svg` next to this script is the *source of truth* for the app icon.
-Every PNG in `WillItRain/Assets.xcassets/AppIcon.appiconset/` is rasterised
+Every PNG in `WillItRain/Assets.xcassets/AppIcon.appiconset/` and the 1024px
+icon in `WillItRainWatch/Assets.xcassets/AppIcon.appiconset/` is rasterised
 natively from it at its own pixel size -- nothing is upscaled or downscaled
 from another PNG, so the small sizes keep the crisp strokes the design round
 measured rather than a blurred copy of the 1024.

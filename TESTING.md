@@ -14,8 +14,10 @@ arithmetic) live in [`AGENTS.md`](AGENTS.md) and are linked rather than repeated
 ## 1. Test strategy and the pyramid
 
 Two independently-tested components share one repo: the **backend Worker** (`backend/`, stateless
-HTTP + a 10-minute cron, tested with Vitest against in-memory KV/DO mocks) and the **iOS app**
-(`WillItRain/`, tested with XCTest, hosted so it can assert on the real build product). There is no
+HTTP + a 10-minute cron, tested with Vitest against in-memory KV/DO mocks) and the **Apple client**
+(`WillItRain/`, comprising the iOS app, its widget extension, and the embedded watchOS companion app
+and complications extension; tested with XCTest hosted in the iOS app so it can assert on the real
+build product, plus unsigned simulator and device builds of `WillItRainWatch`). There is no
 shared test runner and no end-to-end harness that drives both together — the two sides are
 integrated only by the DEVICE_TOKEN/HTTP contract, which is currently verified manually
 ([Appendix A](#appendix-a-production-ops--notification-testing-runbook), section C) rather than by
@@ -62,7 +64,8 @@ a stubbed `URLProtocol`, never a live Worker.
 | iOS Live Activity payload | `WillItRain/WillItRainTests/RainActivityAttributesTests.swift` | XCTest | The `content-state` wire contract: a payload with no `precip` key decodes (the Optional-field guarantee) and renders as rain; `LAStyle.of` picks wintry only for `wintry`; the DEBUG scenarios carry the `precip` their codes promise (`BX` = none) |
 | iOS Live Activity content & teardown | `WillItRain/WillItRainTests/LiveActivityServiceTests.swift` | XCTest | `LiveActivityService.makeState` per design state (which period types resolve to `precip: .wintry`, the wintry copy, and that every state the app builds carries `precip`) and `endAll()` teardown calling remote unregister only when activities or observers were active |
 | iOS location service | `WillItRain/WillItRainTests/LocationServiceTests.swift` | XCTest | `LocationService.currentLocation()` against a stubbed `CLLocationManager`, including the stuck-continuation regression (see section 4) |
-| iOS build product | `WillItRain/WillItRainTests/BuildProductTests.swift` | XCTest | Generated `Info.plist` keys: portrait lock, bundle ID, display name, Live Activity entitlement flags, background task ID, location usage strings, version keys present, and the deployment floor (`MinimumOSVersion`) on the app and on the embedded widget appex, asserted equal so the two cannot drift apart |
+| iOS build product | `WillItRain/WillItRainTests/BuildProductTests.swift` | XCTest | Generated `Info.plist` keys: portrait lock, bundle ID, display name, Live Activity entitlement flags, background task ID, location usage strings, version keys present, the iOS deployment floor (`MinimumOSVersion`) asserted equal across the app and `WillItRainWidgets.appex`, the embedded watchOS companion app (`Watch/WillItRainWatch.app`) metadata (`WKApplication`, `WKCompanionAppBundleIdentifier`, `ITSAppUsesNonExemptEncryption`, location usage, `MinimumOSVersion` `10.0`), and `WillItRainWatchWidgets.appex` (matching watchOS floor, `NSWidgetWantsLocation`, location usage, and `PrivacyInfo.xcprivacy` UserDefaults `CA92.1`) |
+| Watch model & complications | `WillItRain/WillItRainTests/WatchRainModelTests.swift` | XCTest | `WatchRainSnapshot.from` (dry, approaching within/beyond an hour, open-ended upcoming periods, active rain/snow with and without observed end, nighttime clearing icon, wintry treatment, and unconfirmed-nowcast-horizon filtering), `WatchRainSnapshot.buildBuckets` (12 × 5-min minute buckets and 6 × 1-hr hourly fallback), `WatchComplicationTimelineBuilder.buildPlan` (minute/15-min/30-min cadences and clamped refresh interval), `WatchSnapshotStore` persistence/max-age expiry, and placeholder/unavailable snapshots |
 | iOS logging & MetricKit | `WillItRain/WillItRainTests/AppLoggerTests.swift` | XCTest | `AppLogger` category/level routing through an injected sink, token/JWT/coordinate sanitization, concurrent logging safety, `PushRegistrationService` error-code logging without leaking tokens, and `MetricKitDiagnostics` subscriber lifecycle and metric/diagnostic payload logging |
 
 ### What is missing
@@ -87,7 +90,10 @@ a stubbed `URLProtocol`, never a live Worker.
   (ActivityKit start/update) is not. No view-level (`ViewInspector`-style or snapshot) tests exist
   for `ContentView`, `SettingsView`, `RainChartView`, or the widget/Live Activity views, so the
   wintry palette and the track geometry are checked by eye via `scripts/test-live-activity.sh`
-  (section 6).
+  (section 6). On watchOS, only the shared pure model/timeline/cache layer in
+  `Shared/WatchRainModel.swift` is unit-tested; `WatchLocationService`, `WatchWeatherViewModel`,
+  `WatchComplicationProvider`, `WatchContentView`, `WatchComplicationViews`, and
+  `WatchPrecipSparklineView` have no unit or view tests (and there is no watchOS XCTest target).
 
 ### Naming and location conventions
 
@@ -220,6 +226,7 @@ failure blocks the release.
 | M16 | Server → Live Activity push | Start scenario `BS` on a Debug build on a real device, then run `scripts/test-activity-push.sh <device-token>` with `ADMIN_TOKEN` set (its header covers the setup; the device token comes from Appendix A section B) | Push 1 turns the card pale with a snowflake and "Snow incoming"; push 2 turns it cyan with "Rain incoming"; push 3 (no `precip` in the payload) renders as rain **and the countdown keeps ticking** — a frozen card there means the field went non-optional |
 | M17 | WeatherKit summary still carries a condition | `backend/test/probe-weatherkit-summary.sh` with `ADMIN_TOKEN` (uses `/test-cron` `dryRun`, so no push and no device needed) | Every covered coordinate returns a non-null `summary` of lowercase bare nouns, `precipSource: "nextHourSummary"`, and a `precip`; uncovered coordinates return `summary: null` and fall back to `forecastHourly.hours` (`precipSource: "hourly"` with `hourlyPrecipitationType` and `hourlyConditionCode`, or `precipSource: "default"` / `"rain"` if hourly fields are absent or out of window), no error. If `summary` ever goes absent for a covered location, classification loses minute-level period resolution and falls back to hourly fields (degrading to `"rain"` if those are also missing) |
 | M18 | Live Activity token survives relaunch | Start a Live Activity, terminate and relaunch the app while the activity remains visible, then run one server activity update | The relaunch re-observes the existing activity's push-token stream and the update reaches the visible card |
+| M19 | watchOS companion app & complications | Install on an Apple Watch (or watchOS Simulator with a watchOS runtime): launch the companion app across dry, approaching rain/snow, hourly-only, offline cached, and location-denied states; add circular, rectangular, inline, and corner complications to a watch face | Companion app renders hero countdown, intensity sparkline, next-window card, and tappable Apple Weather (`apple.logo`) attribution; all four complication families render countdowns/sparkline and transition cleanly as rain approaches and clears |
 
 **Live Activity harness notes** (each of these cost real time to find; the scripts encode them,
 this is why):
@@ -296,7 +303,8 @@ accessibility regression is caught only if a human runs this table before releas
 |---|---|---|
 | Backend typecheck (`npm run typecheck`) | ✅ CI | `.github/workflows/ci.yml` backend job |
 | Backend tests (`npm test`) | ✅ CI | Same |
-| iOS unsigned simulator build | ✅ CI | `.github/workflows/ci.yml` iOS job |
+| iOS unsigned simulator build | ✅ CI | `.github/workflows/ci.yml` `build-and-test` job |
+| watchOS unsigned simulator & device builds | ✅ CI | Same |
 | iOS unit tests (headless, iPhone 17 Pro) | ✅ CI | Same |
 | `xcodebuild ... build-for-testing` / `test-without-building` locally before pushing | Manual (recommended) | [`AGENTS.md`](AGENTS.md) "Build & test" |
 | `npx wrangler deploy --dry-run` | Manual (recommended), not in CI | [`AGENTS.md`](AGENTS.md) "Backend Worker" |
@@ -315,10 +323,10 @@ accessibility regression is caught only if a human runs this table before releas
       cyan within ten minutes. Deploying is a human decision, never an agent's.
 - [ ] `BuildProductTests` green on the actual archive configuration, not just Debug/simulator
       (Info.plist merging can differ by configuration).
-- [ ] Deployment floor unchanged since the last release, or the listing's "Requires iOS …" line
-      and the release notes say so — raising it drops devices that could install the previous
-      build. The floor is `IPHONEOS_DEPLOYMENT_TARGET`, set at the project level in the pbxproj
-      with no per-target overrides; guarded by `BuildProductTests`.
+- [ ] Deployment floors unchanged since the last release, or the listing's requirements
+      and release notes say so — raising them drops devices that could install the previous
+      build. `IPHONEOS_DEPLOYMENT_TARGET` and `WATCHOS_DEPLOYMENT_TARGET` are set at the project
+      level in the pbxproj with no per-target overrides; both are guarded by `BuildProductTests`.
 - [ ] WeatherKit attribution present and correct in every weather-showing state (M10) — guideline
       5.2.5 was a prior rejection risk (`a4f6392`).
 - [ ] Live Activity / Dynamic Island entitlements present (`NSSupportsLiveActivities`,
@@ -361,15 +369,16 @@ Ordered by risk × how cheap the fix is; effort is rough.
 
 ## 12. Running everything headlessly, in one place
 
-`./scripts/test-headless.sh` runs all of the below in order (`backend` or `ios` as its argument
-runs one half); it is also the `commands.test` of `.no-mistakes.yaml`, so the no-mistakes test
-step runs this rather than an exploratory agent. It picks a shut-down iPhone 17 Pro by UDID,
+`./scripts/test-headless.sh` runs all of the below in order (`backend`, `ios`, or `watch` as its
+argument runs one piece); it is also the `commands.test` of `.no-mistakes.yaml`, so the no-mistakes
+test step runs this rather than an exploratory agent. It picks a shut-down iPhone 17 Pro by UDID,
 boots it, waits, tests, and shuts it down again. The individual commands, for reference:
 
 ```bash
-./scripts/test-headless.sh            # backend + iOS
+./scripts/test-headless.sh            # backend + iOS + watchOS
 ./scripts/test-headless.sh backend    # npm ci, typecheck, vitest, wrangler deploy --dry-run
 ./scripts/test-headless.sh ios        # build-for-testing, then test-without-building on iPhone 17 Pro
+./scripts/test-headless.sh watch      # unsigned WillItRainWatch builds (watchOS Simulator + Device)
 ```
 
 The script boots a shut-down `iPhone 17 Pro` by UDID, waits for it to settle, and shuts that one
@@ -377,7 +386,7 @@ device down afterwards; its header documents the simulator traps it works around
 the no-mistakes test step runs (`.no-mistakes.yaml`). The raw `xcodebuild` invocation stays in
 [`AGENTS.md`](AGENTS.md) "Build & test".
 
-CI runs the backend and iOS jobs automatically on every push/PR to `main`
+CI runs the backend and iOS/watchOS jobs automatically on every push/PR to `main`
 (`.github/workflows/ci.yml`); everything else in sections 5, 6, 9, and the App Store checklist in
 section 10 is manual today, per the backlog in section 11.
 

@@ -46,7 +46,7 @@ It is not a general weather app, a radar browser, or a forecast encyclopedia.
 It is not a severe-weather safety service: it warns about rain on your walk, not tornadoes, and it never implies life-safety coverage.
 It is not cross-platform: it is an iOS app by identity, not by backlog.
 It has no accounts, no profiles, and no social surface.
-A watchOS surface for the same question is in vision, sequenced after the next App Store release.
+A watchOS companion app and complications answer the same question on Apple Watch.
 
 A change aligns when it makes the next hour of rain more accurate, more timely, or more trustworthy at the moment it interrupts.
 A change should be resisted when it answers a question other than "gonna rain?", interrupts without being asked, adds identity or a paid dependency the arithmetic does not force, or weakens the honesty of an alert.

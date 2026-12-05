@@ -12,7 +12,9 @@
 # Backend: npm ci, typecheck, vitest, and a wrangler deploy --dry-run (never a
 # real deploy). iOS: build-for-testing on the generic simulator destination,
 # then test-without-building on the iPhone 17 Pro simulator, exactly the
-# invocation AGENTS.md "Build & test" prescribes. Never opens Simulator.app.
+# invocation AGENTS.md "Build & test" prescribes. watchOS: unsigned builds of
+# the WillItRainWatch scheme for generic watchOS Simulator and watchOS Device.
+# Never opens Simulator.app.
 #
 # The simulator is booted explicitly and given time to settle before the test
 # host is launched: launching straight after a boot (or another lane's
