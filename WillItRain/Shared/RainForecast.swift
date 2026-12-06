@@ -1,6 +1,6 @@
 import Foundation
 
-enum PrecipitationType: String {
+nonisolated enum PrecipitationType: String, Codable, Sendable {
     case rain = "Rain"
     case snow = "Snow"
     case hail = "Hail"
@@ -28,7 +28,7 @@ enum PrecipitationType: String {
     }
 }
 
-enum PrecipitationIntensity: String, Comparable {
+nonisolated enum PrecipitationIntensity: String, Comparable, Codable, Sendable {
     case none = "None"
     case light = "Light"
     case moderate = "Moderate"
@@ -57,10 +57,10 @@ enum PrecipitationIntensity: String, Comparable {
     }
 }
 
-struct ChartDataPoint: Identifiable {
+nonisolated struct ChartDataPoint: Identifiable, Codable, Sendable {
     /// Which WeatherKit forecast a reading comes from, and how long a whole
     /// reading of it stands for.
-    enum Resolution {
+    nonisolated enum Resolution: String, Codable, Sendable {
         case minute
         case hour
 
@@ -70,6 +70,10 @@ struct ChartDataPoint: Identifiable {
             case .hour: return 3600
             }
         }
+    }
+
+    private nonisolated enum CodingKeys: String, CodingKey {
+        case date, probability, intensity, type, precipitationAmount, resolution, span
     }
 
     let id = UUID()
@@ -108,7 +112,11 @@ struct ChartDataPoint: Identifiable {
     }
 }
 
-struct PrecipitationPeriod: Identifiable {
+nonisolated struct PrecipitationPeriod: Identifiable, Codable, Sendable {
+    private nonisolated enum CodingKeys: String, CodingKey {
+        case start, end, type, peakIntensity, isConfirmed
+    }
+
     let id = UUID()
     let start: Date
     let end: Date
@@ -217,7 +225,7 @@ struct PrecipitationPeriod: Identifiable {
     }
 }
 
-enum WeatherCondition: CaseIterable {
+nonisolated enum WeatherCondition: String, CaseIterable, Codable, Sendable {
     case clear
     case cloudy
     case raining
@@ -251,7 +259,11 @@ enum WeatherCondition: CaseIterable {
     }
 }
 
-struct DaySummary: Identifiable {
+nonisolated struct DaySummary: Identifiable, Codable, Sendable {
+    private nonisolated enum CodingKeys: String, CodingKey {
+        case date, precipChance, type, highTemp, lowTemp
+    }
+
     let id = UUID()
     let date: Date
     let precipChance: Double // 0–1
@@ -275,7 +287,7 @@ struct DaySummary: Identifiable {
     }
 }
 
-struct RainForecast {
+nonisolated struct RainForecast: Codable, Sendable {
     let dataPoints: [ChartDataPoint]
     let precipitationPeriods: [PrecipitationPeriod]
     let dailySummaries: [DaySummary]
@@ -317,6 +329,10 @@ struct RainForecast {
     /// and the charts.
     var confirmedPeriods: [PrecipitationPeriod] { precipitationPeriods.filter(\.isConfirmed) }
 
+    func currentConfirmedPrecipitationPeriod(at now: Date) -> PrecipitationPeriod? {
+        confirmedPeriods.first { $0.contains(now) }
+    }
+
     func nextConfirmedPrecipitationPeriod(at now: Date) -> PrecipitationPeriod? {
         confirmedPeriods.first { $0.start > now }
     }
@@ -329,7 +345,7 @@ struct RainForecast {
         // Currently precipitating
         if let current = currentPrecipitationPeriod(at: now) {
             let remaining = Int(current.end.timeIntervalSince(now) / 60)
-            let stopsIn = formatDuration(minutes: remaining)
+            let stopsIn = Self.formatDuration(minutes: remaining)
             switch current.type {
             case .rain: return ("Raining", "Stops in \(stopsIn)")
             case .snow: return ("Snowing", "Stops in \(stopsIn)")
@@ -343,9 +359,9 @@ struct RainForecast {
         // Precipitation coming
         if let next = nextPrecipitationPeriod(at: now) {
             let minutes = Int(next.start.timeIntervalSince(now) / 60)
-            let timeStr = formatDuration(minutes: minutes)
+            let timeStr = Self.formatDuration(minutes: minutes)
             let duration = Int(next.end.timeIntervalSince(next.start) / 60)
-            let durationStr = "Will last \(formatDuration(minutes: duration))"
+            let durationStr = "Will last \(Self.formatDuration(minutes: duration))"
             switch next.type {
             case .rain: return ("Rains in \(timeStr)", durationStr)
             case .snow: return ("Snows in \(timeStr)", durationStr)
@@ -392,7 +408,7 @@ struct RainForecast {
         return 60 * 60
     }
 
-    private func formatDuration(minutes: Int) -> String {
+    static func formatDuration(minutes: Int) -> String {
         if minutes < 60 {
             return "\(minutes) min"
         }

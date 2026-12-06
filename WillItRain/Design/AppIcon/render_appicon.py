@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Render AppIcon.svg (the adopted `drift-scatter` mark) into the asset catalogue.
+"""Render AppIcon.svg (the adopted `drift-scatter` mark) into the asset catalogues.
 
 `AppIcon.svg` next to this script is the *source of truth* for the app icon.
-Every PNG in `WillItRain/Assets.xcassets/AppIcon.appiconset/` is rasterised
+Every PNG in `WillItRain/Assets.xcassets/AppIcon.appiconset/` and the 1024px
+icon in `WillItRainWatch/Assets.xcassets/AppIcon.appiconset/` is rasterised
 natively from it at its own pixel size -- nothing is upscaled or downscaled
 from another PNG, so the small sizes keep the crisp strokes the design round
 measured rather than a blurred copy of the 1024.
@@ -24,6 +25,9 @@ SVG = os.path.join(HERE, "AppIcon.svg")
 RASTERISER = os.path.join(HERE, "rasterise.swift")
 OUT = os.path.abspath(
     os.path.join(HERE, "..", "..", "WillItRain", "Assets.xcassets", "AppIcon.appiconset")
+)
+WATCH_OUT = os.path.abspath(
+    os.path.join(HERE, "..", "..", "WillItRainWatch", "Assets.xcassets", "AppIcon.appiconset")
 )
 
 # Every pixel size iOS asks an iPhone or iPad app icon for. Named by pixel
@@ -88,9 +92,11 @@ def assert_opaque(paths):
 
 def main():
     os.makedirs(OUT, exist_ok=True)
+    os.makedirs(WATCH_OUT, exist_ok=True)
 
     targets = [(size, os.path.join(OUT, f"AppIcon-{size}.png")) for size in PIXEL_SIZES]
     targets.append((MARKETING_PIXELS, os.path.join(OUT, MARKETING + ".png")))
+    targets.append((MARKETING_PIXELS, os.path.join(WATCH_OUT, MARKETING + ".png")))
     specs = [f"{size}:{path}" for size, path in targets]
     written = [path for _, path in targets]
 

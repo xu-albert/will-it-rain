@@ -8,6 +8,8 @@
 
 /* Begin PBXBuildFile section */
 		4CA00000000000000000000F /* WillItRainWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4CA000000000000000000001 /* WillItRainWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4CC00000000000000000000E /* WillItRainWatch.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 4CC000000000000000000001 /* WillItRainWatch.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		4CD00000000000000000000E /* WillItRainWatchWidgets.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 4CD000000000000000000001 /* WillItRainWatchWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -25,6 +27,20 @@
 			remoteGlobalIDString = 35628FC02F45B954003AA967;
 			remoteInfo = WillItRain;
 		};
+		4CC00000000000000000000B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 35628FB92F45B954003AA967 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4CC000000000000000000004;
+			remoteInfo = WillItRainWatch;
+		};
+		4CD00000000000000000000B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 35628FB92F45B954003AA967 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 4CD000000000000000000004;
+			remoteInfo = WillItRainWatchWidgets;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -39,12 +55,36 @@
 			name = "Embed Foundation Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4CC00000000000000000000D /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				4CC00000000000000000000E /* WillItRainWatch.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4CD00000000000000000000D /* Embed Foundation Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				4CD00000000000000000000E /* WillItRainWatchWidgets.appex in Embed Foundation Extensions */,
+			);
+			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
 		35628FC12F45B954003AA967 /* WillItRain.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WillItRain.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4CA000000000000000000001 /* WillItRainWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WillItRainWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		4CB000000000000000000001 /* WillItRainTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = WillItRainTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4CC000000000000000000001 /* WillItRainWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = WillItRainWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4CD000000000000000000001 /* WillItRainWatchWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WillItRainWatchWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -61,6 +101,33 @@
 				Info.plist,
 			);
 			target = 4CA000000000000000000005 /* WillItRainWidgets */;
+		};
+		4CA000000000000000000010 /* Exceptions for "Shared" folder in "WillItRainWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				ForecastMerge.swift,
+				RainForecast.swift,
+				WatchRainModel.swift,
+				WatchSparklineView.swift,
+				WeatherService.swift,
+			);
+			target = 4CA000000000000000000005 /* WillItRainWidgets */;
+		};
+		4CC000000000000000000003 /* Exceptions for "WillItRainWatch" folder in "WillItRainWatch" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				WillItRainWatch.entitlements,
+			);
+			target = 4CC000000000000000000004 /* WillItRainWatch */;
+		};
+		4CD000000000000000000003 /* Exceptions for "WillItRainWatchWidgets" folder in "WillItRainWatchWidgets" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Info.plist,
+				WillItRainWatchWidgets.entitlements,
+			);
+			target = 4CD000000000000000000004 /* WillItRainWatchWidgets */;
 		};
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
 
@@ -84,6 +151,7 @@
 		4CA000000000000000000003 /* Shared */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			exceptions = (
+				4CA000000000000000000010 /* Exceptions for "Shared" folder in "WillItRainWidgets" target */,
 			);
 			path = Shared;
 			sourceTree = "<group>";
@@ -93,6 +161,22 @@
 			exceptions = (
 			);
 			path = WillItRainTests;
+			sourceTree = "<group>";
+		};
+		4CC000000000000000000002 /* WillItRainWatch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4CC000000000000000000003 /* Exceptions for "WillItRainWatch" folder in "WillItRainWatch" target */,
+			);
+			path = WillItRainWatch;
+			sourceTree = "<group>";
+		};
+		4CD000000000000000000002 /* WillItRainWatchWidgets */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4CD000000000000000000003 /* Exceptions for "WillItRainWatchWidgets" folder in "WillItRainWatchWidgets" target */,
+			);
+			path = WillItRainWatchWidgets;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -119,6 +203,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4CC000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4CD000000000000000000006 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -127,6 +225,8 @@
 			children = (
 				35628FC32F45B954003AA967 /* WillItRain */,
 				4CA000000000000000000002 /* WillItRainWidgets */,
+				4CC000000000000000000002 /* WillItRainWatch */,
+				4CD000000000000000000002 /* WillItRainWatchWidgets */,
 				4CA000000000000000000003 /* Shared */,
 				4CB000000000000000000003 /* WillItRainTests */,
 				35628FC22F45B954003AA967 /* Products */,
@@ -139,6 +239,8 @@
 				35628FC12F45B954003AA967 /* WillItRain.app */,
 				4CA000000000000000000001 /* WillItRainWidgets.appex */,
 				4CB000000000000000000001 /* WillItRainTests.xctest */,
+				4CC000000000000000000001 /* WillItRainWatch.app */,
+				4CD000000000000000000001 /* WillItRainWatchWidgets.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -154,11 +256,13 @@
 				35628FBE2F45B954003AA967 /* Frameworks */,
 				35628FBF2F45B954003AA967 /* Resources */,
 				4CA00000000000000000000E /* Embed Foundation Extensions */,
+				4CC00000000000000000000D /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				4CA00000000000000000000D /* PBXTargetDependency */,
+				4CC00000000000000000000C /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				35628FC32F45B954003AA967 /* WillItRain */,
@@ -217,6 +321,54 @@
 			productReference = 4CB000000000000000000001 /* WillItRainTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		4CC000000000000000000004 /* WillItRainWatch */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4CC000000000000000000008 /* Build configuration list for PBXNativeTarget "WillItRainWatch" */;
+			buildPhases = (
+				4CC000000000000000000005 /* Sources */,
+				4CC000000000000000000006 /* Frameworks */,
+				4CC000000000000000000007 /* Resources */,
+				4CD00000000000000000000D /* Embed Foundation Extensions */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				4CD00000000000000000000C /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				4CC000000000000000000002 /* WillItRainWatch */,
+				4CA000000000000000000003 /* Shared */,
+			);
+			name = WillItRainWatch;
+			packageProductDependencies = (
+			);
+			productName = WillItRainWatch;
+			productReference = 4CC000000000000000000001 /* WillItRainWatch.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4CD000000000000000000004 /* WillItRainWatchWidgets */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4CD000000000000000000008 /* Build configuration list for PBXNativeTarget "WillItRainWatchWidgets" */;
+			buildPhases = (
+				4CD000000000000000000005 /* Sources */,
+				4CD000000000000000000006 /* Frameworks */,
+				4CD000000000000000000007 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4CD000000000000000000002 /* WillItRainWatchWidgets */,
+				4CA000000000000000000003 /* Shared */,
+			);
+			name = WillItRainWatchWidgets;
+			packageProductDependencies = (
+			);
+			productName = WillItRainWatchWidgets;
+			productReference = 4CD000000000000000000001 /* WillItRainWatchWidgets.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXTargetDependency section */
@@ -229,6 +381,16 @@
 			isa = PBXTargetDependency;
 			target = 35628FC02F45B954003AA967 /* WillItRain */;
 			targetProxy = 4CB000000000000000000002 /* PBXContainerItemProxy */;
+		};
+		4CC00000000000000000000C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4CC000000000000000000004 /* WillItRainWatch */;
+			targetProxy = 4CC00000000000000000000B /* PBXContainerItemProxy */;
+		};
+		4CD00000000000000000000C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 4CD000000000000000000004 /* WillItRainWatchWidgets */;
+			targetProxy = 4CD00000000000000000000B /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -265,6 +427,8 @@
 				35628FC02F45B954003AA967 /* WillItRain */,
 				4CA000000000000000000005 /* WillItRainWidgets */,
 				4CB000000000000000000007 /* WillItRainTests */,
+				4CC000000000000000000004 /* WillItRainWatch */,
+				4CD000000000000000000004 /* WillItRainWatchWidgets */,
 			);
 		};
 /* End PBXProject section */
@@ -291,6 +455,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		4CC000000000000000000007 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4CD000000000000000000007 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -309,6 +487,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		4CB000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4CC000000000000000000005 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4CD000000000000000000005 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -380,6 +572,7 @@
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 			};
 			name = Debug;
 		};
@@ -438,6 +631,7 @@
 				STRING_CATALOG_GENERATE_SYMBOLS = YES;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				VALIDATE_PRODUCT = YES;
+				WATCHOS_DEPLOYMENT_TARGET = 10.0;
 			};
 			name = Release;
 		};
@@ -607,6 +801,126 @@
 			};
 			name = Release;
 		};
+		4CC000000000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = WillItRainWatch/WillItRainWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 21;
+				DEVELOPMENT_TEAM = T3RMY9V6G8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WillItRainWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Gonna Rain?";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.1.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.willitrain.WillItRain.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+		4CC00000000000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CODE_SIGN_ENTITLEMENTS = WillItRainWatch/WillItRainWatch.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 21;
+				DEVELOPMENT_TEAM = T3RMY9V6G8;
+				ENABLE_PREVIEWS = YES;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WillItRainWatch/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Gonna Rain?";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.1.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.willitrain.WillItRain.watchkitapp;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
+		4CD000000000000000000009 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WillItRainWatchWidgets/WillItRainWatchWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 21;
+				DEVELOPMENT_TEAM = T3RMY9V6G8;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WillItRainWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Gonna Rain?";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.willitrain.WillItRain.watchkitapp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Debug;
+		};
+		4CD00000000000000000000A /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = WillItRainWatchWidgets/WillItRainWatchWidgets.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 21;
+				DEVELOPMENT_TEAM = T3RMY9V6G8;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = WillItRainWatchWidgets/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "Gonna Rain?";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 1.1.5;
+				PRODUCT_BUNDLE_IDENTIFIER = com.willitrain.WillItRain.watchkitapp.widgets;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SUPPORTED_PLATFORMS = "watchos watchsimulator";
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = MainActor;
+				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 4;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -642,6 +956,24 @@
 			buildConfigurations = (
 				4CB000000000000000000009 /* Debug */,
 				4CB00000000000000000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4CC000000000000000000008 /* Build configuration list for PBXNativeTarget "WillItRainWatch" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4CC000000000000000000009 /* Debug */,
+				4CC00000000000000000000A /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4CD000000000000000000008 /* Build configuration list for PBXNativeTarget "WillItRainWatchWidgets" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4CD000000000000000000009 /* Debug */,
+				4CD00000000000000000000A /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

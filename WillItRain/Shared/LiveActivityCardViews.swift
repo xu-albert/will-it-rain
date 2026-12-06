@@ -1,13 +1,16 @@
 import SwiftUI
 
-// The Live Activity's visual layer, shared by both targets.
+// The Live Activity's visual layer and shared rain/wintry palette.
 //
-// The widget extension renders these for real. The app compiles them too, so a
-// DEBUG harness can put the lock-screen card on screen and screenshot it —
-// otherwise the card is only reachable by locking the device, and `simctl` has
-// no lock command. Everything the wintry palette touches (the track, its glow,
-// the now-dot ring) lives on this card and nowhere in the Dynamic Island, so
-// without this the palette could only be checked by eye against a mockup.
+// `LACardPalette` and `LAStyle` are shared across the iOS and watchOS app and
+// widget targets. The ActivityKit views below (`#if canImport(ActivityKit)`)
+// are shared by the iOS app and widget extension: the widget renders them for
+// real, and the app compiles them too so a DEBUG harness can put the lock-screen
+// card on screen and screenshot it — otherwise the card is only reachable by
+// locking the device, and `simctl` has no lock command. Everything the wintry
+// palette touches (the track, its glow, the now-dot ring) lives on this card
+// and nowhere in the Dynamic Island, so without this the palette could only be
+// checked by eye against a mockup.
 //
 // Palette from docs/design/live-activity/rain-mockup-v3.html (rain) and
 // snow-mockup-v3.html variant W1b (wintry); the decision record is
@@ -65,10 +68,27 @@ struct LAStyle {
         glyph: "snowflake"
     )
 
+    #if canImport(ActivityKit)
     /// A missing `precip` means the payload predates the field — treat it as
     /// rain, which is exactly how those payloads rendered before.
     static func of(_ state: RainActivityAttributes.ContentState) -> LAStyle {
         state.precip == .wintry ? .wintry : .rain
+    }
+    #endif
+}
+
+#if canImport(ActivityKit)
+/// The Dynamic Island's precipitation glyph. This slot is deliberately NOT the
+/// app icon: it says what the weather is doing, not whose app is saying it,
+/// which is why it turns into a snowflake on wintry precipitation.
+struct PrecipGlyph: View {
+    let style: LAStyle
+    let size: CGFloat
+
+    var body: some View {
+        Image(systemName: style.glyph)
+            .font(.system(size: size))
+            .foregroundStyle(style.accent)
     }
 }
 
@@ -198,22 +218,6 @@ struct CompactCountdownText: View {
     }
 }
 
-/// The Dynamic Island's precipitation glyph. This slot is deliberately NOT the
-/// app icon: it says what the weather is doing, not whose app is saying it,
-/// which is why it is the one that turns into a snowflake on a wintry activity.
-/// App identity lives on the lock-screen header badge only — see
-/// `LockScreenActivityView.headerRow`.
-struct PrecipGlyph: View {
-    let style: LAStyle
-    let size: CGFloat
-
-    var body: some View {
-        Image(systemName: style.glyph)
-            .font(.system(size: size))
-            .foregroundStyle(style.accent)
-    }
-}
-
 // MARK: - Slim track
 
 /// The thin Uber-style timeline: grey rail, cyan stretches where it rains,
@@ -301,3 +305,4 @@ struct SlimTrackView: View {
         }
     }
 }
+#endif

@@ -4,14 +4,17 @@
 # so that step runs a fixed command instead of an exploratory agent, and by
 # anyone who wants the release gate locally.
 #
-#   ./scripts/test-headless.sh            # backend + iOS
+#   ./scripts/test-headless.sh            # backend + iOS + watchOS
 #   ./scripts/test-headless.sh backend    # backend only
 #   ./scripts/test-headless.sh ios        # iOS only
+#   ./scripts/test-headless.sh watch      # watchOS only
 #
 # Backend: npm ci, typecheck, vitest, and a wrangler deploy --dry-run (never a
 # real deploy). iOS: build-for-testing on the generic simulator destination,
 # then test-without-building on the iPhone 17 Pro simulator, exactly the
-# invocation AGENTS.md "Build & test" prescribes. Never opens Simulator.app.
+# invocation AGENTS.md "Build & test" prescribes. watchOS: unsigned builds of
+# the WillItRainWatch scheme for generic watchOS Simulator and watchOS Device.
+# Never opens Simulator.app.
 #
 # The simulator is booted explicitly and given time to settle before the test
 # host is launched: launching straight after a boot (or another lane's
@@ -94,11 +97,31 @@ run_ios() {
   fi
 }
 
+run_watch() {
+  mkdir -p "$DERIVED"
+  echo "== watchOS: build (Simulator)"
+  xcodebuild build \
+    -project "$PROJECT" -scheme WillItRainWatch \
+    -destination 'generic/platform=watchOS Simulator' \
+    -derivedDataPath "$DERIVED" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    -quiet
+
+  echo "== watchOS: build (Device)"
+  xcodebuild build \
+    -project "$PROJECT" -scheme WillItRainWatch \
+    -destination 'generic/platform=watchOS' \
+    -derivedDataPath "$DERIVED" \
+    CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+    -quiet
+}
+
 case "$WHAT" in
-  all) run_backend; run_ios ;;
+  all) run_backend; run_ios; run_watch ;;
   backend) run_backend ;;
   ios) run_ios ;;
-  *) echo "usage: $0 [all|backend|ios]"; exit 2 ;;
+  watch) run_watch ;;
+  *) echo "usage: $0 [all|backend|ios|watch]"; exit 2 ;;
 esac
 
 echo "== all green"
