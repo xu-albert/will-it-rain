@@ -158,13 +158,45 @@ final class WatchRainModelTests: XCTestCase {
         XCTAssertEqual(snap.phase, .precipitating)
         XCTAssertEqual(snap.headline, "Raining — clears in 22 min")
         XCTAssertEqual(snap.shortStatus, "Raining")
-        XCTAssertEqual(snap.detailLine, "Clears in 22 min")
+        XCTAssertEqual(snap.detailLine, "Heavy · stops ~10:22")
         XCTAssertEqual(snap.inlineText, "Rain · clears 22m")
         XCTAssertEqual(snap.circularValue, "22m")
         XCTAssertEqual(snap.cornerText, "Clears in 22m")
         XCTAssertEqual(snap.windowSummary, "Stops ~10:22 · Heavy")
         XCTAssertEqual(snap.symbolName, "cloud.rain.fill")
         XCTAssertEqual(snap.gaugeProgress ?? 0, 22.0 / 60.0, accuracy: 0.001)
+
+        // Sub-minute clearing still pairs headline with intensity + approximate stop time
+        let almostClear = WatchRainSnapshot.from(
+            forecast: forecast,
+            at: minute(21).addingTimeInterval(30),
+            timeZone: utc
+        )
+        XCTAssertEqual(almostClear.phase, .precipitating)
+        XCTAssertEqual(almostClear.headline, "Raining — clears soon")
+        XCTAssertEqual(almostClear.detailLine, "Heavy · stops ~10:22")
+        XCTAssertEqual(almostClear.circularValue, "<1m")
+    }
+
+    func testCurrentlySnowingWithClearEndFormatsDistinctDetailLine() {
+        var wet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for m in 0..<35 {
+            wet[m] = (0.85, 3.2, .snow) // moderate snow clearing in 35 min
+        }
+        let forecast = makeForecast(minuteWet: wet, condition: .snowing)
+        let snap = WatchRainSnapshot.from(forecast: forecast, at: now, timeZone: utc)
+
+        XCTAssertEqual(snap.phase, .precipitating)
+        XCTAssertTrue(snap.isWintry)
+        XCTAssertEqual(snap.headline, "Snowing — clears in 35 min")
+        XCTAssertEqual(snap.shortStatus, "Snowing")
+        XCTAssertEqual(snap.detailLine, "Moderate · stops ~10:35")
+        XCTAssertEqual(snap.inlineText, "Snow · clears 35m")
+        XCTAssertEqual(snap.circularValue, "35m")
+        XCTAssertEqual(snap.cornerText, "Clears in 35m")
+        XCTAssertEqual(snap.windowSummary, "Stops ~10:35 · Moderate")
+        XCTAssertEqual(snap.symbolName, "cloud.snow.fill")
+        XCTAssertEqual(snap.gaugeProgress ?? 0, 35.0 / 60.0, accuracy: 0.001)
     }
 
     func testSteadyRainWithNoBreakInForecastShowsNoBreakCopy() {
