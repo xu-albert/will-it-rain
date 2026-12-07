@@ -10,23 +10,28 @@ struct WatchContentView: View {
     private let uiTimer = Timer.publish(every: 30, on: .main, in: .common).autoconnect()
 
     var body: some View {
-        ZStack {
-            LACardPalette.background
-                .ignoresSafeArea()
+        NavigationStack {
+            ZStack {
+                LACardPalette.background
+                    .ignoresSafeArea()
 
-            switch viewModel.state {
-            case .loading:
-                loadingView
+                switch viewModel.state {
+                case .loading:
+                    loadingView
 
-            case .permissionNeeded(let isDenied):
-                permissionView(isDenied: isDenied)
+                case .permissionNeeded(let isDenied):
+                    permissionView(isDenied: isDenied)
 
-            case .loaded(let snapshot, let isOfflineFallback):
-                loadedView(snapshot: snapshot, isOfflineFallback: isOfflineFallback)
+                case .loaded(let snapshot, let isOfflineFallback):
+                    loadedView(snapshot: snapshot, isOfflineFallback: isOfflineFallback)
 
-            case .error(let message):
-                errorView(message: message)
+                case .error(let message):
+                    errorView(message: message)
+                }
             }
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(LACardPalette.background, for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
         }
         .task {
             await viewModel.onAppear()
@@ -87,15 +92,18 @@ struct WatchContentView: View {
             Button {
                 Task { await viewModel.refresh() }
             } label: {
-                if viewModel.isRefreshing {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(.white.opacity(0.8))
-                } else {
-                    Image(systemName: "arrow.clockwise")
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(.white.opacity(0.7))
+                Group {
+                    if viewModel.isRefreshing {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .tint(.white.opacity(0.8))
+                    } else {
+                        Image(systemName: "arrow.clockwise")
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.7))
+                    }
                 }
+                .frame(width: 18, height: 18)
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Refresh forecast")

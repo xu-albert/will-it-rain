@@ -101,7 +101,6 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
             if let remaining = remainingMinutes {
                 if remaining == 0 {
                     headline = "\(verb) — clears soon"
-                    detailLine = "Clears soon"
                     inlineText = "\(shortNoun) · <1m"
                     circularValue = "<1m"
                     cornerText = "Clears soon"
@@ -110,12 +109,12 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
                     let dur = RainForecast.formatDuration(minutes: remaining)
                     let compact = Self.compactDuration(minutes: remaining)
                     headline = "\(verb) — clears in \(dur)"
-                    detailLine = "Clears in \(dur)"
                     inlineText = "\(shortNoun) · clears \(compact)"
                     circularValue = compact
                     cornerText = "Clears in \(compact)"
                     gaugeProgress = remaining <= 60 ? max(0.05, Double(remaining) / 60.0) : 1.0
                 }
+                detailLine = "\(intensityWord) · stops ~\(stopTimeStr)"
                 windowSummary = "Stops ~\(stopTimeStr) · \(intensityWord)"
                 rectangularFooter = "Stops ~\(stopTimeStr) · \(intensityWord)"
             } else {
