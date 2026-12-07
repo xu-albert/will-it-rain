@@ -100,7 +100,7 @@ private final class ComplicationLocationFetcher: NSObject, CLLocationManagerDele
 }
 
 nonisolated struct WatchComplicationProvider: TimelineProvider {
-    private let store = WatchSnapshotStore()
+    private let store = WatchSnapshotStore.shared()
 
     func placeholder(in context: Context) -> WatchRainComplicationEntry {
         WatchRainComplicationEntry(snapshot: WatchRainSnapshot.placeholder(at: Date()))
@@ -114,16 +114,12 @@ nonisolated struct WatchComplicationProvider: TimelineProvider {
         let store = self.store
         Task { @MainActor in
             let now = Date()
-            guard isLocationAuthorized(CLLocationManager().authorizationStatus) else {
-                store.clear()
-                completion(WatchRainComplicationEntry(
-                    snapshot: WatchRainSnapshot.unavailable(at: now, reason: "Enable Location")
-                ))
-                return
-            }
-            let snapshot = store.loadForecast(maxAge: 60 * 60, at: now)
-                .map { WatchRainSnapshot.from(forecast: $0, at: now) }
-                ?? WatchRainSnapshot.placeholder(at: now)
+            let authorized = isLocationAuthorized(CLLocationManager().authorizationStatus)
+            let snapshot = WatchComplicationTimelineBuilder.resolveSnapshot(
+                isAuthorized: authorized,
+                store: store,
+                at: now
+            )
             completion(WatchRainComplicationEntry(snapshot: snapshot))
         }
     }
@@ -132,48 +128,23 @@ nonisolated struct WatchComplicationProvider: TimelineProvider {
         let store = self.store
         Task { @MainActor in
             let fetcher = ComplicationLocationFetcher()
-            do {
-                let location = try await fetcher.fetchLocation()
-                let weatherService = WeatherService()
-                let forecast = try await weatherService.fetch(location: location, locationName: "")
-                guard fetcher.isAuthorized else {
-                    throw ComplicationLocationError.unauthorized
-                }
-                let plan = WatchComplicationTimelineBuilder.buildPlan(from: forecast, at: forecast.fetchedAt)
-                store.save(forecast)
-                let entries = plan.entries.map(WatchRainComplicationEntry.init)
-                completion(Timeline(entries: entries, policy: .after(plan.nextRefreshDate)))
-            } catch ComplicationLocationError.unauthorized {
-                store.clear()
-                completion(Self.unauthorizedTimeline(at: Date()))
-            } catch {
-                let now = Date()
-                guard fetcher.isAuthorized else {
-                    store.clear()
-                    completion(Self.unauthorizedTimeline(at: now))
-                    return
-                }
-                if let cached = store.loadForecast(maxAge: 2 * 60 * 60, at: now) {
-                    let plan = WatchComplicationTimelineBuilder.buildPlan(from: cached, at: now)
-                    let entries = plan.entries.map(WatchRainComplicationEntry.init)
-                    completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(15 * 60))))
-                } else {
-                    let fallback = WatchRainSnapshot.unavailable(at: now, reason: "Offline")
-                    let timeline = Timeline(
-                        entries: [WatchRainComplicationEntry(snapshot: fallback)],
-                        policy: .after(now.addingTimeInterval(15 * 60))
-                    )
-                    completion(timeline)
-                }
-            }
+            let resolution = await WatchComplicationTimelineBuilder.resolveTimeline(
+                isAuthorized: fetcher.isAuthorized,
+                store: store,
+                clock: Date.init,
+                fetchLive: {
+                    do {
+                        let location = try await fetcher.fetchLocation()
+                        let weatherService = WeatherService()
+                        return try await weatherService.fetch(location: location, locationName: "")
+                    } catch ComplicationLocationError.unauthorized {
+                        throw WatchComplicationFetchError.unauthorized
+                    }
+                },
+                isStillAuthorized: { fetcher.isAuthorized }
+            )
+            let entries = resolution.plan.entries.map(WatchRainComplicationEntry.init)
+            completion(Timeline(entries: entries, policy: .after(resolution.plan.nextRefreshDate)))
         }
-    }
-
-    private static func unauthorizedTimeline(at now: Date) -> Timeline<WatchRainComplicationEntry> {
-        let fallback = WatchRainSnapshot.unavailable(at: now, reason: "Enable Location")
-        return Timeline(
-            entries: [WatchRainComplicationEntry(snapshot: fallback)],
-            policy: .after(now.addingTimeInterval(30 * 60))
-        )
     }
 }

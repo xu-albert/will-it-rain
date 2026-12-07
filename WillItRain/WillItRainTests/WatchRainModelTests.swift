@@ -450,6 +450,360 @@ final class WatchRainModelTests: XCTestCase {
         XCTAssertNil(store.loadForecast(maxAge: 3600, at: now))
     }
 
+    func testSharedStoreRoundTripsAcrossWatchAppAndWidgetInstances() throws {
+        let sharedSuiteName = "WatchRainModelTests.shared.\(UUID().uuidString)"
+        let fallbackSuiteName = "WatchRainModelTests.fallback.\(UUID().uuidString)"
+        let sharedDefaults = UserDefaults(suiteName: sharedSuiteName)!
+        let fallbackDefaults = UserDefaults(suiteName: fallbackSuiteName)!
+        defer {
+            sharedDefaults.removePersistentDomain(forName: sharedSuiteName)
+            fallbackDefaults.removePersistentDomain(forName: fallbackSuiteName)
+        }
+
+        XCTAssertEqual(WatchSnapshotStore.appGroupIdentifier, "group.com.willitrain.WillItRain")
+
+        let containerStub: (String) -> URL? = { groupID in
+            XCTAssertEqual(groupID, WatchSnapshotStore.appGroupIdentifier)
+            return URL(fileURLWithPath: "/tmp/\(groupID)")
+        }
+        let suiteStub: (String) -> UserDefaults? = { groupID in
+            XCTAssertEqual(groupID, WatchSnapshotStore.appGroupIdentifier)
+            return sharedDefaults
+        }
+
+        let watchAppStore = WatchSnapshotStore.shared(
+            containerURL: containerStub,
+            suiteFactory: suiteStub,
+            fallback: fallbackDefaults
+        )
+        let watchWidgetStore = WatchSnapshotStore.shared(
+            containerURL: containerStub,
+            suiteFactory: suiteStub,
+            fallback: fallbackDefaults
+        )
+        XCTAssertTrue(watchAppStore.usesAppGroup)
+        XCTAssertTrue(watchWidgetStore.usesAppGroup)
+
+        var wet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for m in 15..<35 {
+            wet[m] = (0.85, 3.0, .rain)
+        }
+        let forecast = makeForecast(minuteWet: wet)
+        watchAppStore.save(forecast)
+
+        XCTAssertTrue(watchWidgetStore.hasStoredForecast)
+        XCTAssertNil(fallbackDefaults.object(forKey: WatchSnapshotStore.defaultKey))
+
+        let loaded = try XCTUnwrap(watchWidgetStore.loadForecast(maxAge: 3600, at: minute(2)))
+        XCTAssertEqual(loaded.fetchedAt, now)
+        XCTAssertEqual(loaded.locationName, "Seattle")
+        let snap = WatchRainSnapshot.from(forecast: loaded, at: minute(2), timeZone: utc)
+        XCTAssertEqual(snap.inlineText, "Rain in 13m")
+
+        watchWidgetStore.clear()
+        XCTAssertFalse(watchAppStore.hasStoredForecast)
+        XCTAssertNil(watchAppStore.loadForecast(maxAge: 3600, at: minute(2)))
+    }
+
+    func testSnapshotStoreEmptyCorruptAndWrongTypePayloadsReturnNil() {
+        let suiteName = "WatchRainModelTests.corrupt.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WatchSnapshotStore(defaults: defaults)
+        XCTAssertFalse(store.hasStoredForecast)
+        XCTAssertNil(store.loadForecast(maxAge: 3600, at: now))
+
+        // Corrupt / non-JSON bytes
+        defaults.set(Data("{not valid json".utf8), forKey: WatchSnapshotStore.defaultKey)
+        XCTAssertTrue(store.hasStoredForecast)
+        XCTAssertNil(store.loadForecast(maxAge: 3600, at: now))
+
+        // Empty data payload
+        defaults.set(Data(), forKey: WatchSnapshotStore.defaultKey)
+        XCTAssertNil(store.loadForecast(maxAge: 3600, at: now))
+
+        // Wrong UserDefaults value type
+        defaults.set("wrong-type-string", forKey: WatchSnapshotStore.defaultKey)
+        XCTAssertNil(store.loadForecast(maxAge: 3600, at: now))
+    }
+
+    func testSnapshotStoreStalenessBoundariesAndFutureClockSkew() {
+        let suiteName = "WatchRainModelTests.staleness.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WatchSnapshotStore(defaults: defaults)
+        let forecast = makeForecast()
+        store.save(forecast)
+
+        XCTAssertNotNil(store.loadForecast(maxAge: 300, at: now))
+        XCTAssertNotNil(store.loadForecast(maxAge: 300, at: now.addingTimeInterval(300)))
+        XCTAssertNil(store.loadForecast(maxAge: 300, at: now.addingTimeInterval(301)))
+        XCTAssertNil(store.loadForecast(maxAge: -1, at: now))
+
+        // Minor backward clock skew (within tolerance) is accepted; far-future timestamps are rejected
+        XCTAssertNotNil(store.loadForecast(maxAge: 300, at: now.addingTimeInterval(-30)))
+        XCTAssertNil(store.loadForecast(maxAge: 300, at: now.addingTimeInterval(-120)))
+    }
+
+    func testSharedStoreMissingContainerOrNilSuiteFallsBackGracefully() throws {
+        let fallbackSuiteName = "WatchRainModelTests.missingContainer.\(UUID().uuidString)"
+        let fallbackDefaults = UserDefaults(suiteName: fallbackSuiteName)!
+        defer { fallbackDefaults.removePersistentDomain(forName: fallbackSuiteName) }
+
+        // Missing container URL must not invoke suiteFactory or crash
+        var suiteFactoryCalled = false
+        let missingContainerStore = WatchSnapshotStore.shared(
+            containerURL: { _ in nil },
+            suiteFactory: { _ in
+                suiteFactoryCalled = true
+                return nil
+            },
+            fallback: fallbackDefaults
+        )
+        XCTAssertFalse(suiteFactoryCalled)
+        XCTAssertFalse(missingContainerStore.usesAppGroup)
+
+        let forecast = makeForecast()
+        missingContainerStore.save(forecast)
+        let loaded = try XCTUnwrap(missingContainerStore.loadForecast(maxAge: 3600, at: now))
+        XCTAssertEqual(loaded.fetchedAt, now)
+
+        // Container present but UserDefaults(suiteName:) returns nil
+        let nilSuiteStore = WatchSnapshotStore.shared(
+            containerURL: { _ in URL(fileURLWithPath: "/tmp/group") },
+            suiteFactory: { _ in nil },
+            fallback: fallbackDefaults
+        )
+        XCTAssertFalse(nilSuiteStore.usesAppGroup)
+        XCTAssertNotNil(nilSuiteStore.loadForecast(maxAge: 3600, at: now))
+
+        // Empty App Group identifier falls back safely
+        let emptyGroupStore = WatchSnapshotStore.shared(
+            appGroupIdentifier: "",
+            fallback: fallbackDefaults
+        )
+        XCTAssertFalse(emptyGroupStore.usesAppGroup)
+
+        // Default WatchSnapshotStore.shared() in the unentitled iOS test host falls back without crashing
+        let hostDefaultStore = WatchSnapshotStore.shared()
+        XCTAssertFalse(hostDefaultStore.usesAppGroup)
+    }
+
+    func testResolveTimelineUsesFreshSharedCacheWithoutLiveFetchAndAnchorsRefresh() async {
+        let suiteName = "WatchRainModelTests.freshTimeline.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WatchSnapshotStore(defaults: defaults, usesAppGroup: true)
+        var wet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for m in 18..<43 {
+            wet[m] = (0.85, 3.0, .rain)
+        }
+        store.save(makeForecast(minuteWet: wet))
+
+        var liveFetchCount = 0
+        let evalTime = minute(3)
+        let resolution = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: true,
+            store: store,
+            clock: { evalTime },
+            timeZone: utc,
+            fetchLive: {
+                liveFetchCount += 1
+                return self.makeForecast()
+            }
+        )
+
+        XCTAssertEqual(resolution.source, .freshCache)
+        XCTAssertEqual(liveFetchCount, 0)
+        XCTAssertEqual(resolution.plan.entries.first?.inlineText, "Rain in 15m")
+        XCTAssertEqual(resolution.plan.entries.first?.date, evalTime)
+        XCTAssertEqual(resolution.plan.entries.first?.fetchedAt, now)
+        // Next refresh anchored to fetchedAt + 10 min (not evalTime + 10 min)
+        XCTAssertEqual(resolution.plan.nextRefreshDate, minute(10))
+    }
+
+    func testResolveTimelineFetchesLiveWhenCacheIsEmptyCorruptOrStaleAndPersists() async throws {
+        let suiteName = "WatchRainModelTests.liveTimeline.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WatchSnapshotStore(defaults: defaults, usesAppGroup: true)
+
+        // 1. Empty cache triggers live fetch and persists to shared store
+        let firstForecast = makeForecast()
+        var fetchCount = 0
+        let emptyResolution = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: true,
+            store: store,
+            clock: { self.now },
+            timeZone: utc,
+            fetchLive: {
+                fetchCount += 1
+                return firstForecast
+            }
+        )
+        XCTAssertEqual(emptyResolution.source, .liveFetch)
+        XCTAssertEqual(fetchCount, 1)
+        XCTAssertNotNil(store.loadForecast(maxAge: 60, at: now))
+
+        // 2. Stale cache (> freshCacheMaxAge) triggers live fetch and refreshes cache
+        let laterTime = minute(6)
+        let refreshedForecast = RainForecast(
+            dataPoints: firstForecast.dataPoints,
+            precipitationPeriods: firstForecast.precipitationPeriods,
+            dailySummaries: [],
+            currentCondition: .cloudy,
+            currentType: .none,
+            locationName: "",
+            fetchedAt: laterTime,
+            hasMinuteForecast: true
+        )
+        let staleResolution = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: true,
+            store: store,
+            clock: { laterTime },
+            timeZone: utc,
+            fetchLive: {
+                fetchCount += 1
+                return refreshedForecast
+            }
+        )
+        XCTAssertEqual(staleResolution.source, .liveFetch)
+        XCTAssertEqual(fetchCount, 2)
+        let cachedAfterRefresh = try XCTUnwrap(store.loadForecast(maxAge: 60, at: laterTime))
+        XCTAssertEqual(cachedAfterRefresh.fetchedAt, laterTime)
+
+        // 3. Corrupt cache payload triggers live fetch cleanly without crashing
+        defaults.set(Data("corrupt".utf8), forKey: WatchSnapshotStore.defaultKey)
+        let corruptResolution = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: true,
+            store: store,
+            clock: { laterTime },
+            timeZone: utc,
+            fetchLive: {
+                fetchCount += 1
+                return refreshedForecast
+            }
+        )
+        XCTAssertEqual(corruptResolution.source, .liveFetch)
+        XCTAssertEqual(fetchCount, 3)
+        XCTAssertNotNil(store.loadForecast(maxAge: 60, at: laterTime))
+    }
+
+    func testResolveTimelineFallsBackToStaleCacheWhenOfflineAndExpiresToUnavailable() async {
+        struct OfflineError: Error {}
+
+        let suiteName = "WatchRainModelTests.offlineTimeline.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WatchSnapshotStore(defaults: defaults, usesAppGroup: true)
+        var wet: [Int: (Double, Double, PrecipitationType)] = [:]
+        for m in 18..<43 {
+            wet[m] = (0.85, 3.0, .rain)
+        }
+        store.save(makeForecast(minuteWet: wet))
+
+        // 12 minutes old: stale for fast-path (> 5m) but valid for offline fallback (<= 2h)
+        let offlineTime = minute(12)
+        let fallbackResolution = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: true,
+            store: store,
+            clock: { offlineTime },
+            timeZone: utc,
+            fetchLive: { throw OfflineError() }
+        )
+        XCTAssertEqual(fallbackResolution.source, .offlineCacheFallback)
+        XCTAssertEqual(fallbackResolution.plan.entries.first?.inlineText, "Rain in 6m")
+        XCTAssertEqual(fallbackResolution.plan.entries.first?.fetchedAt, now)
+        XCTAssertEqual(fallbackResolution.plan.entries.first?.date, offlineTime)
+        XCTAssertEqual(
+            fallbackResolution.plan.nextRefreshDate,
+            offlineTime.addingTimeInterval(WatchComplicationTimelineBuilder.offlineRetryInterval)
+        )
+
+        // 121 minutes old: past offline fallback window -> unavailable "Offline"
+        let expiredTime = minute(121)
+        let unavailableResolution = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: true,
+            store: store,
+            clock: { expiredTime },
+            timeZone: utc,
+            fetchLive: { throw OfflineError() }
+        )
+        XCTAssertEqual(unavailableResolution.source, .unavailableOffline)
+        XCTAssertEqual(unavailableResolution.plan.entries.count, 1)
+        XCTAssertEqual(unavailableResolution.plan.entries.first?.phase, .unavailable)
+        XCTAssertEqual(unavailableResolution.plan.entries.first?.detailLine, "Offline")
+        XCTAssertEqual(
+            unavailableResolution.plan.nextRefreshDate,
+            expiredTime.addingTimeInterval(WatchComplicationTimelineBuilder.offlineRetryInterval)
+        )
+    }
+
+    func testResolveSnapshotAndTimelineClearSharedCacheWhenUnauthorized() async {
+        let suiteName = "WatchRainModelTests.unauthorized.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = WatchSnapshotStore(defaults: defaults, usesAppGroup: true)
+        store.save(makeForecast())
+
+        // Authorized snapshot reads from shared cache
+        let authorizedSnap = WatchComplicationTimelineBuilder.resolveSnapshot(
+            isAuthorized: true,
+            store: store,
+            at: minute(2),
+            timeZone: utc
+        )
+        XCTAssertEqual(authorizedSnap.phase, .dry)
+        XCTAssertEqual(authorizedSnap.fetchedAt, now)
+
+        // Unauthorized snapshot clears shared cache and never exposes cached data
+        let unauthorizedSnap = WatchComplicationTimelineBuilder.resolveSnapshot(
+            isAuthorized: false,
+            store: store,
+            at: minute(2),
+            timeZone: utc
+        )
+        XCTAssertEqual(unauthorizedSnap.phase, .unavailable)
+        XCTAssertEqual(unauthorizedSnap.detailLine, "Enable Location")
+        XCTAssertFalse(store.hasStoredForecast)
+
+        // Unauthorized timeline clears shared cache without calling fetchLive
+        store.save(makeForecast())
+        var liveFetchCount = 0
+        let unauthorizedTimeline = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: false,
+            store: store,
+            clock: { self.minute(1) },
+            timeZone: utc,
+            fetchLive: {
+                liveFetchCount += 1
+                return self.makeForecast()
+            }
+        )
+        XCTAssertEqual(unauthorizedTimeline.source, .unauthorized)
+        XCTAssertEqual(liveFetchCount, 0)
+        XCTAssertFalse(store.hasStoredForecast)
+
+        // Authorization revoked mid-fetch clears shared cache
+        store.save(makeForecast())
+        let midFetchUnauthorized = await WatchComplicationTimelineBuilder.resolveTimeline(
+            isAuthorized: true,
+            store: store,
+            clock: { self.minute(10) },
+            timeZone: utc,
+            fetchLive: { throw WatchComplicationFetchError.unauthorized }
+        )
+        XCTAssertEqual(midFetchUnauthorized.source, .unauthorized)
+        XCTAssertEqual(midFetchUnauthorized.plan.entries.first?.detailLine, "Enable Location")
+        XCTAssertFalse(store.hasStoredForecast)
+    }
+
     func testPlaceholderAndUnavailableSnapshotsAreWellFormed() {
         let placeholder = WatchRainSnapshot.placeholder(at: now)
         XCTAssertEqual(placeholder.phase, .approachingSoon)

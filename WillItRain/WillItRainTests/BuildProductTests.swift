@@ -95,6 +95,22 @@ final class BuildProductTests: XCTestCase {
         XCTAssertEqual(watchInfo["MinimumOSVersion"] as? String, "10.0")
         XCTAssertEqual(watchInfo["ITSAppUsesNonExemptEncryption"] as? Bool, false)
         XCTAssertNotNil(watchInfo["NSLocationWhenInUseUsageDescription"])
+
+        let watchPrivacyURL = try XCTUnwrap(
+            watchBundle.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"),
+            "PrivacyInfo.xcprivacy is missing from WillItRainWatch.app"
+        )
+        let watchPrivacyData = try Data(contentsOf: watchPrivacyURL)
+        let watchPrivacyPlist = try XCTUnwrap(
+            try PropertyListSerialization.propertyList(from: watchPrivacyData, format: nil) as? [String: Any]
+        )
+        let watchAccessedAPIs = try XCTUnwrap(watchPrivacyPlist["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        let watchUserDefaultsEntry = try XCTUnwrap(
+            watchAccessedAPIs.first { $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategoryUserDefaults" }
+        )
+        let watchReasons = try XCTUnwrap(watchUserDefaultsEntry["NSPrivacyAccessedAPITypeReasons"] as? [String])
+        XCTAssertTrue(watchReasons.contains("CA92.1"))
+        XCTAssertTrue(watchReasons.contains("1C8F.1"))
     }
 
     func testWatchWidgetExtensionCarriesTheSameFloorAsTheWatchApp() throws {
@@ -129,5 +145,6 @@ final class BuildProductTests: XCTestCase {
         )
         let reasons = try XCTUnwrap(userDefaultsEntry["NSPrivacyAccessedAPITypeReasons"] as? [String])
         XCTAssertTrue(reasons.contains("CA92.1"))
+        XCTAssertTrue(reasons.contains("1C8F.1"))
     }
 }

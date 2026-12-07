@@ -29,7 +29,7 @@ final class WatchWeatherViewModel: ObservableObject {
         let resolvedLocationService = locationService ?? WatchLocationService()
         self.locationService = resolvedLocationService
         self.weatherService = weatherService ?? WeatherService()
-        self.snapshotStore = snapshotStore ?? WatchSnapshotStore()
+        self.snapshotStore = snapshotStore ?? WatchSnapshotStore.shared()
 
         resolvedLocationService.$authorizationStatus
             .dropFirst()
@@ -40,13 +40,9 @@ final class WatchWeatherViewModel: ObservableObject {
                 case .authorizedWhenInUse, .authorizedAlways:
                     Task { await self.refresh() }
                 case .denied, .restricted:
-                    self.latestForecast = nil
-                    self.snapshotStore.clear()
-                    self.state = .permissionNeeded(isDenied: true)
+                    self.transitionToUnauthorized(isDenied: true)
                 case .notDetermined:
-                    self.latestForecast = nil
-                    self.snapshotStore.clear()
-                    self.state = .permissionNeeded(isDenied: false)
+                    self.transitionToUnauthorized(isDenied: false)
                 @unknown default:
                     break
                 }
@@ -113,13 +109,9 @@ final class WatchWeatherViewModel: ObservableObject {
         } catch let error as WatchLocationError {
             switch error {
             case .permissionNotDetermined:
-                latestForecast = nil
-                snapshotStore.clear()
-                state = .permissionNeeded(isDenied: false)
+                transitionToUnauthorized(isDenied: false)
             case .permissionDenied:
-                latestForecast = nil
-                snapshotStore.clear()
-                state = .permissionNeeded(isDenied: true)
+                transitionToUnauthorized(isDenied: true)
             case .noFix:
                 handleFetchFailure(message: error.localizedDescription)
             }
@@ -134,19 +126,31 @@ final class WatchWeatherViewModel: ObservableObject {
     private func applyUnauthorizedStateIfNeeded() -> Bool {
         switch locationService.syncAuthorizationStatus() {
         case .notDetermined:
-            latestForecast = nil
-            snapshotStore.clear()
-            state = .permissionNeeded(isDenied: false)
+            transitionToUnauthorized(isDenied: false)
             return true
         case .denied, .restricted:
-            latestForecast = nil
-            snapshotStore.clear()
-            state = .permissionNeeded(isDenied: true)
+            transitionToUnauthorized(isDenied: true)
             return true
         case .authorizedWhenInUse, .authorizedAlways:
             return false
         @unknown default:
             return false
+        }
+    }
+
+    private func transitionToUnauthorized(isDenied: Bool) {
+        let hadCachedData = latestForecast != nil || snapshotStore.hasStoredForecast
+        latestForecast = nil
+        snapshotStore.clear()
+        let wasAlreadyShowingSameState: Bool
+        if case .permissionNeeded(let prevDenied) = state, prevDenied == isDenied {
+            wasAlreadyShowingSameState = true
+        } else {
+            wasAlreadyShowingSameState = false
+        }
+        state = .permissionNeeded(isDenied: isDenied)
+        if hadCachedData || !wasAlreadyShowingSameState {
+            WidgetCenter.shared.reloadAllTimelines()
         }
     }
 
