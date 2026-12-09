@@ -520,6 +520,10 @@ nonisolated struct WatchRainSnapshot: Codable, Equatable, Sendable {
 
 // MARK: - Deterministic WidgetKit Timeline Builder
 
+nonisolated enum WatchComplicationFetchError: Error, Equatable, Sendable {
+    case unauthorized
+}
+
 /// Generates clock-injected complication timeline entries and reload policies
 /// from a single `RainForecast`, so countdowns tick every minute on the watch
 /// face without extra WeatherKit calls.
@@ -529,10 +533,40 @@ nonisolated enum WatchComplicationTimelineBuilder {
         let nextRefreshDate: Date
     }
 
+    struct TimelineResolution: Equatable, Sendable {
+        enum Source: Equatable, Sendable {
+            case freshCache
+            case liveFetch
+            case offlineCacheFallback
+            case unavailableOffline
+            case unauthorized
+        }
+
+        let source: Source
+        let plan: Plan
+    }
+
     /// Minimum and maximum reload intervals to stay friendly to watchOS
     /// WidgetKit budget (~40–70 reloads/day).
     static let minimumRefreshInterval: TimeInterval = 10 * 60
     static let maximumRefreshInterval: TimeInterval = 60 * 60
+
+    /// Maximum age for reusing a shared-cache forecast in `getTimeline`
+    /// (for example right after `WillItRainWatch` fetches and reloads timelines)
+    /// without triggering a redundant CoreLocation + WeatherKit request.
+    ///
+    /// Kept strictly shorter than `minimumRefreshInterval` so scheduled
+    /// WidgetKit reloads miss the fresh cache and fetch updated data on time.
+    static let freshCacheMaxAge: TimeInterval = 5 * 60
+
+    /// Maximum age for serving a cached forecast when live fetch fails.
+    static let offlineFallbackMaxAge: TimeInterval = 2 * 60 * 60
+
+    /// Retry interval after an offline fallback or unavailable timeline.
+    static let offlineRetryInterval: TimeInterval = 15 * 60
+
+    /// Refresh interval while location permission is unauthorized.
+    static let unauthorizedRefreshInterval: TimeInterval = 30 * 60
 
     static func buildPlan(
         from forecast: RainForecast,
@@ -571,20 +605,169 @@ nonisolated enum WatchComplicationTimelineBuilder {
             nextRefreshDate: now.addingTimeInterval(clampedPoll)
         )
     }
+
+    /// Builds a timeline plan from a fresh cached forecast, anchoring the next
+    /// refresh date to `forecast.fetchedAt` so WidgetKit wakes on schedule
+    /// relative to when the forecast was actually fetched.
+    static func buildCachedPlan(
+        from forecast: RainForecast,
+        at now: Date,
+        timeZone: TimeZone = .current
+    ) -> Plan {
+        let basePlan = buildPlan(from: forecast, at: now, timeZone: timeZone)
+        let rawPoll = forecast.nextPollInterval(at: now)
+        let clampedPoll = min(maximumRefreshInterval, max(minimumRefreshInterval, rawPoll))
+        let anchoredRefresh = forecast.fetchedAt.addingTimeInterval(clampedPoll)
+        let boundedRefresh = min(
+            now.addingTimeInterval(clampedPoll),
+            max(now.addingTimeInterval(60), anchoredRefresh)
+        )
+        return Plan(entries: basePlan.entries, nextRefreshDate: boundedRefresh)
+    }
+
+    static func unauthorizedPlan(at now: Date) -> Plan {
+        let fallback = WatchRainSnapshot.unavailable(at: now, reason: "Enable Location")
+        return Plan(
+            entries: [fallback],
+            nextRefreshDate: now.addingTimeInterval(unauthorizedRefreshInterval)
+        )
+    }
+
+    static func resolveSnapshot(
+        isAuthorized: Bool,
+        store: WatchSnapshotStore,
+        at now: Date,
+        timeZone: TimeZone = .current,
+        maxAge: TimeInterval = 60 * 60
+    ) -> WatchRainSnapshot {
+        guard isAuthorized else {
+            store.clear()
+            return WatchRainSnapshot.unavailable(at: now, reason: "Enable Location")
+        }
+        return store.loadForecast(maxAge: maxAge, at: now)
+            .map { WatchRainSnapshot.from(forecast: $0, at: now, timeZone: timeZone) }
+            ?? WatchRainSnapshot.placeholder(at: now)
+    }
+
+    /// Resolves a complication timeline by checking the shared App Group cache
+    /// first when fresh, falling back to live WeatherKit fetch when the cache is
+    /// empty/corrupt/stale, and falling back to an older cached forecast if the
+    /// live fetch fails.
+    static func resolveTimeline(
+        isAuthorized: Bool,
+        store: WatchSnapshotStore,
+        clock: () -> Date = Date.init,
+        timeZone: TimeZone = .current,
+        freshCacheMaxAge: TimeInterval = WatchComplicationTimelineBuilder.freshCacheMaxAge,
+        offlineFallbackMaxAge: TimeInterval = WatchComplicationTimelineBuilder.offlineFallbackMaxAge,
+        fetchLive: () async throws -> RainForecast,
+        isStillAuthorized: () -> Bool = { true }
+    ) async -> TimelineResolution {
+        let now = clock()
+        guard isAuthorized else {
+            store.clear()
+            return TimelineResolution(source: .unauthorized, plan: unauthorizedPlan(at: now))
+        }
+
+        if let cached = store.loadForecast(maxAge: freshCacheMaxAge, at: now) {
+            let plan = buildCachedPlan(from: cached, at: now, timeZone: timeZone)
+            return TimelineResolution(source: .freshCache, plan: plan)
+        }
+
+        do {
+            let forecast = try await fetchLive()
+            guard isStillAuthorized() else {
+                store.clear()
+                return TimelineResolution(source: .unauthorized, plan: unauthorizedPlan(at: clock()))
+            }
+            store.save(forecast)
+            let plan = buildPlan(from: forecast, at: forecast.fetchedAt, timeZone: timeZone)
+            return TimelineResolution(source: .liveFetch, plan: plan)
+        } catch WatchComplicationFetchError.unauthorized {
+            store.clear()
+            return TimelineResolution(source: .unauthorized, plan: unauthorizedPlan(at: clock()))
+        } catch {
+            let failureNow = clock()
+            guard isStillAuthorized() else {
+                store.clear()
+                return TimelineResolution(source: .unauthorized, plan: unauthorizedPlan(at: failureNow))
+            }
+            if let cached = store.loadForecast(maxAge: offlineFallbackMaxAge, at: failureNow) {
+                let fallback = buildPlan(from: cached, at: failureNow, timeZone: timeZone)
+                let retryPlan = Plan(
+                    entries: fallback.entries,
+                    nextRefreshDate: failureNow.addingTimeInterval(offlineRetryInterval)
+                )
+                return TimelineResolution(source: .offlineCacheFallback, plan: retryPlan)
+            } else {
+                let unavailable = WatchRainSnapshot.unavailable(at: failureNow, reason: "Offline")
+                return TimelineResolution(
+                    source: .unavailableOffline,
+                    plan: Plan(
+                        entries: [unavailable],
+                        nextRefreshDate: failureNow.addingTimeInterval(offlineRetryInterval)
+                    )
+                )
+            }
+        }
+    }
 }
 
-// MARK: - Per-Target Forecast Cache
+// MARK: - Shared App Group Forecast Cache
 
-/// Persists the most recent `RainForecast` to an injected `UserDefaults` within
-/// the calling target's own sandbox container (not shared across app and widget
-/// extension processes) so offline fallbacks can re-evaluate live countdowns at `now`.
+/// Persists the most recent `RainForecast` in the shared Watch App Group
+/// container (`group.com.willitrain.WillItRain`) so `WillItRainWatch` and
+/// `WillItRainWatchWidgets` share fresh forecasts across processes and offline
+/// fallbacks can re-evaluate live countdowns at `now`.
+///
+/// Falls back safely to `UserDefaults.standard` (or an injected fallback) when
+/// the App Group container is unavailable, such as in unit-test host processes
+/// or unsigned builds without the entitlement.
 nonisolated final class WatchSnapshotStore: @unchecked Sendable {
+    static let appGroupIdentifier = "group.com.willitrain.WillItRain"
+    static let defaultKey = "watch_rain_forecast_v1"
+    /// Small tolerance for minor backward clock adjustments while rejecting
+    /// corrupt or far-future `fetchedAt` timestamps.
+    static let maxFutureClockSkew: TimeInterval = 60
+
     private let defaults: UserDefaults
     private let key: String
+    /// `true` when backed by the shared App Group `UserDefaults` suite rather
+    /// than a process-local fallback store.
+    let usesAppGroup: Bool
 
-    init(defaults: UserDefaults = .standard, key: String = "watch_rain_forecast_v1") {
+    init(
+        defaults: UserDefaults = .standard,
+        key: String = WatchSnapshotStore.defaultKey,
+        usesAppGroup: Bool = false
+    ) {
         self.defaults = defaults
         self.key = key
+        self.usesAppGroup = usesAppGroup
+    }
+
+    /// Returns a store backed by the shared Watch App Group `UserDefaults`
+    /// suite when the container is accessible, falling back safely to
+    /// `fallback` when the container or suite is unavailable.
+    static func shared(
+        appGroupIdentifier: String = WatchSnapshotStore.appGroupIdentifier,
+        key: String = WatchSnapshotStore.defaultKey,
+        containerURL: (String) -> URL? = {
+            FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: $0)
+        },
+        suiteFactory: (String) -> UserDefaults? = { UserDefaults(suiteName: $0) },
+        fallback: UserDefaults = .standard
+    ) -> WatchSnapshotStore {
+        guard !appGroupIdentifier.isEmpty,
+              containerURL(appGroupIdentifier) != nil,
+              let sharedDefaults = suiteFactory(appGroupIdentifier) else {
+            return WatchSnapshotStore(defaults: fallback, key: key, usesAppGroup: false)
+        }
+        return WatchSnapshotStore(defaults: sharedDefaults, key: key, usesAppGroup: true)
+    }
+
+    var hasStoredForecast: Bool {
+        defaults.object(forKey: key) != nil
     }
 
     func save(_ forecast: RainForecast) {
@@ -593,11 +776,13 @@ nonisolated final class WatchSnapshotStore: @unchecked Sendable {
     }
 
     func loadForecast(maxAge: TimeInterval = 60 * 60, at now: Date = Date()) -> RainForecast? {
-        guard let data = defaults.data(forKey: key),
+        guard maxAge >= 0,
+              let data = defaults.data(forKey: key),
               let forecast = try? JSONDecoder().decode(RainForecast.self, from: data) else {
             return nil
         }
-        guard now.timeIntervalSince(forecast.fetchedAt) <= maxAge else { return nil }
+        let age = now.timeIntervalSince(forecast.fetchedAt)
+        guard age >= -Self.maxFutureClockSkew, age <= maxAge else { return nil }
         return forecast
     }
 

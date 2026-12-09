@@ -22,7 +22,7 @@ It focuses on the next hour of rain (or snow) at your location, combining an iPh
 - **Independent on-watch operation:** Fetches CoreLocation and Apple WeatherKit directly on Apple Watch with no paired-iPhone relay required.
 - **Glanceable rain countdown:** Status badge, bold minutes-to-rain or clearing headline, distinct intensity and approximate stop-time detail line, and current/next precipitation window summary.
 - **Compact intensity sparkline:** 12 five-minute buckets across the next hour (`+30m` / `+60m`), falling back to 6 hourly buckets (`+3h` / `+6h`) with an `"Hourly forecast"` indicator where minute data is absent.
-- **Offline cached fallback:** Each Watch target caches its last `RainForecast` locally (`WatchSnapshotStore` in its own `UserDefaults.standard` container — no App Group entitlement required) and re-evaluates countdowns against the live clock with an `Offline · cached` badge when disconnected.
+- **Shared App Group cache & offline fallback:** `WillItRainWatch` and `WillItRainWatchWidgets` share the last fetched `RainForecast` through `WatchSnapshotStore.shared()` backed by App Group `group.com.willitrain.WillItRain` (falling back safely to `UserDefaults.standard` when the container is unavailable), letting complications serve fresh app-fetched forecasts without redundant WeatherKit calls while both targets re-evaluate cached countdowns against the live clock when disconnected (with an `Offline · cached` badge in the companion app).
 - **Live legal attribution:** Tapping ` Weather` opens a sheet fetching Apple WeatherKit's live legal attribution text and data sources (Guideline 5.2.5).
 
 ### Watch Face Complications (`WillItRainWatchWidgets`)
@@ -71,7 +71,7 @@ will-it-rain/
 └── VISION.md                        # Product vision and scope constraints
 ```
 
-> **Note for signed Apple Developer builds:** WeatherKit must be enabled under both **App Services** and **App Capabilities** for the iOS bundle ID (`com.willitrain.WillItRain`) and both watchOS bundle IDs (`com.willitrain.WillItRain.watchkitapp` and `com.willitrain.WillItRain.watchkitapp.widgets`).
+> **Note for signed Apple Developer builds:** WeatherKit must be enabled under both **App Services** and **App Capabilities** for the iOS bundle ID (`com.willitrain.WillItRain`) and both watchOS bundle IDs (`com.willitrain.WillItRain.watchkitapp` and `com.willitrain.WillItRain.watchkitapp.widgets`), and App Group `group.com.willitrain.WillItRain` must be enabled on both watchOS bundle IDs.
 
 ---
 
