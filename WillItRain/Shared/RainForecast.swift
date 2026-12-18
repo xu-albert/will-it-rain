@@ -261,7 +261,7 @@ nonisolated enum WeatherCondition: String, CaseIterable, Codable, Sendable {
 
 nonisolated struct DaySummary: Identifiable, Codable, Sendable {
     private nonisolated enum CodingKeys: String, CodingKey {
-        case date, precipChance, type, highTemp, lowTemp
+        case date, precipChance, type, highTemp, lowTemp, timeZone
     }
 
     let id = UUID()
@@ -270,18 +270,49 @@ nonisolated struct DaySummary: Identifiable, Codable, Sendable {
     let type: PrecipitationType
     let highTemp: Double? // Celsius
     let lowTemp: Double? // Celsius
+    /// The forecast location's zone. `date` is midnight there, so read in the
+    /// device's zone it can fall on the day before.
+    var timeZone: TimeZone = .current
+
+    init(
+        date: Date,
+        precipChance: Double,
+        type: PrecipitationType,
+        highTemp: Double?,
+        lowTemp: Double?,
+        timeZone: TimeZone = .current
+    ) {
+        self.date = date
+        self.precipChance = precipChance
+        self.type = type
+        self.highTemp = highTemp
+        self.lowTemp = lowTemp
+        self.timeZone = timeZone
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        date = try container.decode(Date.self, forKey: .date)
+        precipChance = try container.decode(Double.self, forKey: .precipChance)
+        type = try container.decode(PrecipitationType.self, forKey: .type)
+        highTemp = try container.decodeIfPresent(Double.self, forKey: .highTemp)
+        lowTemp = try container.decodeIfPresent(Double.self, forKey: .lowTemp)
+        // Older App Group cache payloads predate `timeZone`; fall back to `.current`
+        // rather than discarding the cached forecast.
+        timeZone = try container.decodeIfPresent(TimeZone.self, forKey: .timeZone) ?? .current
+    }
 
     var dayName: String {
-        let calendar = Calendar.current
+        var calendar = Calendar.current
+        calendar.timeZone = timeZone
         if calendar.isDateInToday(date) { return "Today" }
         if calendar.isDateInTomorrow(date) { return "Tomorrow" }
-        let f = DateFormatter()
-        f.dateFormat = "EEE"
-        return f.string(from: date)
+        return dayAbbreviation
     }
 
     var dayAbbreviation: String {
         let f = DateFormatter()
+        f.timeZone = timeZone
         f.dateFormat = "EEE"
         return f.string(from: date)
     }
