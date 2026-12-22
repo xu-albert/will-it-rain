@@ -687,6 +687,10 @@ export default {
               ? afterBreak
               : undefined;
 
+          // iOS `liveactivitiesd` enforces a 120-second minimum floor on `stale-date`,
+          // so fresh updates with less than 2 minutes remaining cannot be marked
+          // stale at 0:00 and omit `countdownTarget` instead.
+          const MIN_LIVE_COUNTDOWN_MS = 120_000;
           const upcomingRainStart = !rainingNow
             ? minutes.find((m) => new Date(m.startTime).getTime() >= now && isWet(m))
             : undefined;
@@ -959,7 +963,7 @@ export default {
                     precip,
                   };
                   const contentState: LiveActivityContentState =
-                    remainingMs >= 120_000
+                    remainingMs >= MIN_LIVE_COUNTDOWN_MS
                       ? {
                           ...baseState,
                           statusText: copy.incoming,
@@ -1061,7 +1065,7 @@ export default {
                 const activityKind = rainEndMs === undefined ? 'steady_rain' : 'raining_now';
                 try {
                   const segments = computeSegments(minutes, isWet, now, ACTIVITY_WINDOW_MINUTES);
-                  const canLiveCountdownEnd = rainEndMs !== undefined && rainEndMs - now >= 120_000;
+                  const canLiveCountdownEnd = rainEndMs !== undefined && rainEndMs - now >= MIN_LIVE_COUNTDOWN_MS;
                   const baseState = {
                     statusText: copy.fallingNow,
                     subRest: copy.fallingVerb,
