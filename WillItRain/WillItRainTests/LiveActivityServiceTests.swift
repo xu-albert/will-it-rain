@@ -175,4 +175,18 @@ final class LiveActivityServiceTests: XCTestCase {
             15 * 60
         )
     }
+
+    func testSubTwoMinuteTargetsOmitCountdownToAvoidStaleDateFloorFreeze() throws {
+        let approachingSoon = try state(periods: [period(from: 1, to: 20, type: .rain)])
+        XCTAssertNil(approachingSoon.countdownTarget)
+        XCTAssertEqual(approachingSoon.heroText, "Soon")
+
+        let endingSoon = try state(periods: [period(from: -10, to: 1, type: .rain)])
+        XCTAssertNil(endingSoon.countdownTarget)
+        XCTAssertEqual(endingSoon.heroText, "Ending")
+
+        let twoMinutesOut = try state(periods: [period(from: 2, to: 20, type: .rain)])
+        XCTAssertEqual(twoMinutesOut.countdownTarget, minutes(2))
+        XCTAssertNil(twoMinutesOut.heroText)
+    }
 }

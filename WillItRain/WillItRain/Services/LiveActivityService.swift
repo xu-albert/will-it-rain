@@ -11,6 +11,10 @@ final class LiveActivityService {
     private let showLeadMinutes = 60
     /// How far ahead the track can look.
     private let horizonMinutes = 240
+    /// Minimum remaining time for a fresh `countdownTarget`: iOS `liveactivitiesd`
+    /// clamps `staleDate` to a 120-second floor, so targets shorter than 2 minutes
+    /// cannot be marked stale at expiry and would clamp at 0:00.
+    static let minimumLiveCountdownInterval: TimeInterval = 120
 
     private var tokenObservers: [String: Task<Void, Never>] = [:]
     private let endActivities: () -> [String]
@@ -178,10 +182,11 @@ final class LiveActivityService {
             case .mixed: statusWord = "Wintry mix now"; verb = "Wintry mix"
             case .rain, .none: statusWord = "Raining now"; verb = "Raining"
             }
+            let hasLiveCountdown = current.end.timeIntervalSince(now) >= Self.minimumLiveCountdownInterval
             return .init(
                 statusText: statusWord,
-                countdownTarget: current.end,
-                heroText: nil,
+                countdownTarget: hasLiveCountdown ? current.end : nil,
+                heroText: hasLiveCountdown ? nil : "Ending",
                 subBold: "stops around \(shortTime(current.end))",
                 subRest: "\(verb) · ",
                 boldFirst: false,
@@ -211,10 +216,11 @@ final class LiveActivityService {
         // Sentence case, not `.capitalized`: that would title-case "wintry mix"
         // into "Wintry Mix incoming", unlike "Wintry mix now" one state over.
         let statusWord = typeWord.prefix(1).uppercased() + typeWord.dropFirst()
+        let hasLiveCountdown = next.start.timeIntervalSince(now) >= Self.minimumLiveCountdownInterval
         return .init(
             statusText: "\(statusWord) incoming",
-            countdownTarget: next.start,
-            heroText: nil,
+            countdownTarget: hasLiveCountdown ? next.start : nil,
+            heroText: hasLiveCountdown ? nil : "Soon",
             subBold: "\(intensity) \(typeWord)",
             subRest: " · lasts about \(formatDuration(minutes: duration))",
             boldFirst: true,

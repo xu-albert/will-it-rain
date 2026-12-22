@@ -1474,7 +1474,7 @@ describe('preventing expired 0:00 Live Activity states', () => {
     expect(state.heroText).toBe('Raining');
   });
 
-  it('preserves a strictly future countdownTarget when rainStart is +20s ahead and rounds to 0 min (W3b)', async () => {
+  it('omits countdownTarget and shows Soon when rainStart is under 2 min ahead (W3b / stale-date floor)', async () => {
     const harness = makeHarness({ signingKey });
     const now = Date.now();
     await plantWithActivity(harness, 1, now);
@@ -1491,8 +1491,26 @@ describe('preventing expired 0:00 Live Activity states', () => {
     }));
 
     expect(captured.activityPushes).toHaveLength(1);
-    const target = captured.activityPushes[0].contentState.countdownTarget as number;
-    expect(target).toBeGreaterThanOrEqual(now / 1000 - APPLE_EPOCH_OFFSET + 15);
+    expect(captured.activityPushes[0].contentState).toMatchObject({
+      statusText: 'Rain incoming',
+      countdownTarget: null,
+      heroText: 'Soon',
+    });
+  });
+
+  it('omits countdownTarget and shows Ending when rain ends in under 2 min', async () => {
+    const harness = makeHarness({ signingKey });
+    await plantWithActivity(harness, 1, Date.now());
+
+    const captured = await tick(harness, rainingUntil(1));
+
+    expect(captured.activityPushes).toHaveLength(1);
+    expect(captured.activityPushes[0].event).toBe('update');
+    expect(captured.activityPushes[0].contentState).toMatchObject({
+      statusText: 'Raining now',
+      countdownTarget: null,
+      heroText: 'Ending',
+    });
   });
 
   it('still updates an approaching Live Activity when rainStartEnabled is false (W4)', async () => {

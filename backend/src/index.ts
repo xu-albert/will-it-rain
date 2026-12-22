@@ -926,49 +926,68 @@ export default {
                 }
 
                 // Live Activity: rain incoming (State A). Ungated from
-                // rainStartEnabled just like State B below, and never emits a
-                // countdownTarget <= now: future onsets keep their exact start
-                // timestamp (avoiding +20s rounding to 0), while past-slack
-                // onsets switch to the falling-now hero with no dead timer.
+                // rainStartEnabled just like State B below. Never emit a
+                // countdownTarget <= now or shorter than liveactivitiesd's
+                // 120-second stale-date floor (which would clamp at 0:00 until
+                // the 2-minute floor elapses): >= 2 min keeps the live timer,
+                // < 2 min future shows "Soon", and past-slack shows falling-now.
                 if (activityToken && budget.spend()) {
                   try {
                     const segments = computeSegments(minutes, isWet, now, ACTIVITY_WINDOW_MINUTES);
-                    const isFutureOnset = rainStartMs > now;
-                    const contentState: LiveActivityContentState = isFutureOnset
-                      ? {
-                          statusText: copy.incoming,
-                          countdownTarget: encodeActivityDate(new Date(rainStartMs)),
-                          heroText: null,
-                          subBold: copy.expected,
-                          subRest: ' · next hour',
-                          boldFirst: true,
-                          rightText: '',
-                          segments,
-                          windowMinutes: ACTIVITY_WINDOW_MINUTES,
-                          midLabel: '+45 min',
-                          endLabel: '+90 min',
-                          // No flag from the server: DeviceRegistration has no timezone, so a
-                          // clock time would render in UTC. The app's own refreshes set it.
-                          flagText: null,
-                          flagPosition: null,
-                          precip,
-                        }
-                      : {
-                          statusText: copy.fallingNow,
-                          countdownTarget: null,
-                          heroText: copy.fallingHero,
-                          subBold: copy.expected,
-                          subRest: ' · next hour',
-                          boldFirst: true,
-                          rightText: '',
-                          segments,
-                          windowMinutes: ACTIVITY_WINDOW_MINUTES,
-                          midLabel: '+45 min',
-                          endLabel: '+90 min',
-                          flagText: null,
-                          flagPosition: null,
-                          precip,
-                        };
+                    const remainingMs = rainStartMs - now;
+                    const contentState: LiveActivityContentState =
+                      remainingMs >= 120_000
+                        ? {
+                            statusText: copy.incoming,
+                            countdownTarget: encodeActivityDate(new Date(rainStartMs)),
+                            heroText: null,
+                            subBold: copy.expected,
+                            subRest: ' · next hour',
+                            boldFirst: true,
+                            rightText: '',
+                            segments,
+                            windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                            midLabel: '+45 min',
+                            endLabel: '+90 min',
+                            // No flag from the server: DeviceRegistration has no timezone, so a
+                            // clock time would render in UTC. The app's own refreshes set it.
+                            flagText: null,
+                            flagPosition: null,
+                            precip,
+                          }
+                        : remainingMs > 0
+                          ? {
+                              statusText: copy.incoming,
+                              countdownTarget: null,
+                              heroText: 'Soon',
+                              subBold: copy.expected,
+                              subRest: ' · next hour',
+                              boldFirst: true,
+                              rightText: '',
+                              segments,
+                              windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                              midLabel: '+45 min',
+                              endLabel: '+90 min',
+                              flagText: null,
+                              flagPosition: null,
+                              precip,
+                            }
+                          : {
+                              statusText: copy.fallingNow,
+                              countdownTarget: null,
+                              heroText: copy.fallingHero,
+                              subBold: copy.expected,
+                              subRest: ' · next hour',
+                              boldFirst: true,
+                              rightText: '',
+                              segments,
+                              windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                              midLabel: '+45 min',
+                              endLabel: '+90 min',
+                              flagText: null,
+                              flagPosition: null,
+                              precip,
+                            };
                     // The rain-start transition: the card is about rain on its way.
                     await sendLiveActivityUpdate(activityToken, contentState, env, {
                       event: 'update',
@@ -1055,6 +1074,8 @@ export default {
               try {
                 if (minutesUntilEnd === undefined || minutesUntilEnd > 0) {
                   const segments = computeSegments(minutes, isWet, now, ACTIVITY_WINDOW_MINUTES);
+                  const rainEndMs = rainEnd ? new Date(rainEnd.startTime).getTime() : undefined;
+                  const canLiveCountdownEnd = rainEndMs !== undefined && rainEndMs - now >= 120_000;
                   const contentState: LiveActivityContentState =
                     minutesUntilEnd === undefined
                       ? {
@@ -1073,22 +1094,39 @@ export default {
                           flagPosition: null,
                           precip,
                         }
-                      : {
-                          statusText: copy.fallingNow,
-                          countdownTarget: encodeActivityDate(new Date(now + minutesUntilEnd * 60000)),
-                          heroText: null,
-                          subBold: `stops in about ${minutesUntilEnd} min`,
-                          subRest: copy.fallingVerb,
-                          boldFirst: false,
-                          rightText: '',
-                          segments,
-                          windowMinutes: ACTIVITY_WINDOW_MINUTES,
-                          midLabel: '+45 min',
-                          endLabel: '+90 min',
-                          flagText: null,
-                          flagPosition: null,
-                          precip,
-                        };
+                      : canLiveCountdownEnd
+                        ? {
+                            statusText: copy.fallingNow,
+                            countdownTarget: encodeActivityDate(new Date(rainEndMs)),
+                            heroText: null,
+                            subBold: `stops in about ${minutesUntilEnd} min`,
+                            subRest: copy.fallingVerb,
+                            boldFirst: false,
+                            rightText: '',
+                            segments,
+                            windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                            midLabel: '+45 min',
+                            endLabel: '+90 min',
+                            flagText: null,
+                            flagPosition: null,
+                            precip,
+                          }
+                        : {
+                            statusText: copy.fallingNow,
+                            countdownTarget: null,
+                            heroText: 'Ending',
+                            subBold: 'stops in under 2 min',
+                            subRest: copy.fallingVerb,
+                            boldFirst: false,
+                            rightText: '',
+                            segments,
+                            windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                            midLabel: '+45 min',
+                            endLabel: '+90 min',
+                            flagText: null,
+                            flagPosition: null,
+                            precip,
+                          };
                   await sendLiveActivityUpdate(activityToken, contentState, env, {
                     event: 'update',
                     priority: LIVE_ACTIVITY_PRIORITY.keepalive,
