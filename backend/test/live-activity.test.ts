@@ -1510,17 +1510,24 @@ describe('preventing expired 0:00 Live Activity states', () => {
     }
   });
 
-  it('never emits a past countdownTarget when rainStart is already in the past within slack (W3)', async () => {
+  it('never emits a past countdownTarget when rainStart is already in the past within slack, including mid-minute ticks (W3)', async () => {
     vi.useFakeTimers();
     try {
-      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      // Mid-minute tick at 10:00:30Z: minutes[0] dry at 09:59:00Z, minutes[1] wet at 10:00:00Z covering now.
+      vi.setSystemTime(new Date('2026-12-22T10:00:30.000Z'));
       const harness = makeHarness({ signingKey });
       await plantWithActivity(harness, 1, Date.now());
 
-      // Feed starts 2 minutes ago: minutes[0] dry at -2m, minutes[1..] wet from -1m onward.
-      const captured = await tick(harness, (t) =>
-        forecast(t, (i) => i >= 1, { firstMinuteOffsetMinutes: -2, summary: [{ condition: 'rain' }] })
-      );
+      const captured = await tick(harness, () => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(Date.UTC(2026, 11, 22, 9, 59, 0) + i * 60_000).toISOString(),
+            precipitationChance: i === 1 ? 0.9 : 0,
+            precipitationIntensity: i === 1 ? 2 : 0,
+          })),
+          summary: [{ startTime: '2026-12-22T09:59:00.000Z', condition: 'rain' }],
+        },
+      }));
 
       expect(captured.activityPushes).toHaveLength(1);
       const state = captured.activityPushes[0].contentState;
@@ -1666,6 +1673,7 @@ describe('preventing expired 0:00 Live Activity states', () => {
       );
       expect(sentStaleDate).toBe(Math.floor(Date.now() / 1000));
     } finally {
+      vi.unstubAllGlobals();
       vi.useRealTimers();
     }
   });

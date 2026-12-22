@@ -692,7 +692,7 @@ export default {
           // stale at 0:00 and omit `countdownTarget` instead.
           const MIN_LIVE_COUNTDOWN_MS = 120_000;
           const upcomingRainStart = !rainingNow
-            ? minutes.find((m) => new Date(m.startTime).getTime() >= now && isWet(m))
+            ? minutes.find((m) => new Date(m.startTime).getTime() + 60_000 > now && isWet(m))
             : undefined;
           const hasActiveLiveActivity =
             !rainingNow &&
