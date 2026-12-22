@@ -243,11 +243,21 @@ export async function sendLiveActivityUpdate(
   const host = env.APNS_ENV === 'sandbox' ? 'api.sandbox.push.apple.com' : 'api.push.apple.com';
   const nowSeconds = Math.floor(Date.now() / 1000);
 
+  const defaultStaleDate = nowSeconds + 45 * 60;
+  const targetUnixSeconds =
+    typeof contentState.countdownTarget === 'number'
+      ? Math.floor(contentState.countdownTarget + APPLE_REFERENCE_DATE_OFFSET_SECONDS)
+      : undefined;
+  const staleDate =
+    targetUnixSeconds !== undefined
+      ? Math.min(Math.max(targetUnixSeconds, nowSeconds), defaultStaleDate)
+      : defaultStaleDate;
+
   const aps: Record<string, unknown> = {
     timestamp: nowSeconds,
     event,
     'content-state': contentState,
-    'stale-date': nowSeconds + 45 * 60,
+    'stale-date': staleDate,
   };
   if (event === 'end') {
     aps['dismissal-date'] = nowSeconds + 5 * 60;

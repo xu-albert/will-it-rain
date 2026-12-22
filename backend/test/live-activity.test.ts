@@ -1417,3 +1417,264 @@ describe('/test-cron dryRun', () => {
     expect(captured.alertPushes).toBe(1);
   });
 });
+
+// Regression coverage for expired 0:00 Dynamic Island Live Activity states.
+describe('preventing expired 0:00 Live Activity states', () => {
+  const APPLE_EPOCH_OFFSET = 978307200;
+
+  it('ends a stranded Live Activity and clears its token on a dry tick (W1/W2)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now());
+
+      const captured = await tick(harness, (t) =>
+        forecast(t, () => false, { firstMinuteOffsetMinutes: -1, summary: [{ condition: 'clear' }] })
+      );
+
+      expect(captured.alertPushes).toBe(0);
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].event).toBe('end');
+      expect(captured.activityPushes[0].priority).toBe('10');
+      expect(captured.activityPushes[0].contentState).toMatchObject({
+        statusText: 'Rain ended',
+        countdownTarget: null,
+        heroText: 'Clear',
+        segments: [],
+        precip: 'rain',
+      });
+      expect(harness.kv.raw(`activity:${fakeToken(1)}`)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends nothing on a dry tick when no device has an active Live Activity', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now(), { withActivity: false });
+
+      const captured = await tick(harness, (t) =>
+        forecast(t, () => false, { firstMinuteOffsetMinutes: -1 })
+      );
+
+      expect(captured.alertPushes).toBe(0);
+      expect(captured.activityPushes).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('updates approaching Live Activity when rain shifts past leadTimeMinutes + CRON_PERIOD_MINUTES (W2)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now(), { leadTimeMinutes: 15 });
+
+      // Rain shifted out to +45m (beyond 15 + 10 = 25m alert window): alert stays silent, card updates.
+      const captured = await tick(harness, rainAt(45));
+
+      expect(captured.alertPushes).toBe(0);
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].event).toBe('update');
+      expect(captured.activityPushes[0].contentState.statusText).toBe('Rain incoming');
+      expect(captured.activityPushes[0].contentState.countdownTarget).toBe(
+        (Date.now() + 45 * 60_000) / 1000 - APPLE_EPOCH_OFFSET
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('ends a Live Activity when the only wet minute in the feed is strictly in the past', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now());
+
+      // minutes[0] dry at -2m, minutes[1] wet at -1m, minutes[2..] all dry.
+      const captured = await tick(harness, (t) =>
+        forecast(t, (i) => i === 1, { firstMinuteOffsetMinutes: -2, summary: [{ condition: 'rain' }] })
+      );
+
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].event).toBe('end');
+      expect(harness.kv.raw(`activity:${fakeToken(1)}`)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('never emits a past countdownTarget when rainStart is already in the past within slack, including mid-minute ticks (W3)', async () => {
+    vi.useFakeTimers();
+    try {
+      // Mid-minute tick at 10:00:30Z: minutes[0] dry at 09:59:00Z, minutes[1] wet at 10:00:00Z covering now.
+      vi.setSystemTime(new Date('2026-12-22T10:00:30.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now());
+
+      const captured = await tick(harness, () => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(Date.UTC(2026, 11, 22, 9, 59, 0) + i * 60_000).toISOString(),
+            precipitationChance: i === 1 ? 0.9 : 0,
+            precipitationIntensity: i === 1 ? 2 : 0,
+          })),
+          summary: [{ startTime: '2026-12-22T09:59:00.000Z', condition: 'rain' }],
+        },
+      }));
+
+      expect(captured.activityPushes).toHaveLength(1);
+      const state = captured.activityPushes[0].contentState;
+      expect(state.countdownTarget).toBeNull();
+      expect(state.statusText).toBe('Raining now');
+      expect(state.heroText).toBe('Raining');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('omits countdownTarget and shows Soon when rainStart is under 2 min ahead (W3b / stale-date floor)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now());
+
+      const captured = await tick(harness, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(t - 40_000 + i * 60_000).toISOString(),
+            precipitationChance: i >= 1 ? 0.9 : 0,
+            precipitationIntensity: i >= 1 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].contentState).toMatchObject({
+        statusText: 'Rain incoming',
+        countdownTarget: null,
+        heroText: 'Soon',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('omits countdownTarget and shows Ending when rain ends in under 2 min (including +20s without premature end)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now());
+
+      // minutes[0] wet at -40s, minutes[1] dry at +20s -> still raining for 20s, must update not end early.
+      const captured = await tick(harness, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(t - 40_000 + i * 60_000).toISOString(),
+            precipitationChance: i === 0 ? 0.9 : 0,
+            precipitationIntensity: i === 0 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].event).toBe('update');
+      expect(captured.activityPushes[0].contentState).toMatchObject({
+        statusText: 'Raining now',
+        countdownTarget: null,
+        heroText: 'Ending',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still updates an approaching Live Activity when rainStartEnabled is false (W4)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now(), { rainStartEnabled: false });
+
+      const captured = await tick(harness, rainAt(10));
+
+      expect(captured.alertPushes).toBe(0);
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].event).toBe('update');
+      expect(captured.activityPushes[0].contentState.statusText).toBe('Rain incoming');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('bounds APNs stale-date to exact rainEndMs and clamps non-null past targets to nowSeconds', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now());
+
+      // Exact +8m20s stop timestamp: must encode exact rainEndMs, not rounded +8m00s.
+      const captured = await tick(harness, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(t - 40_000 + i * 60_000).toISOString(),
+            precipitationChance: i < 9 ? 0.9 : 0,
+            precipitationIntensity: i < 9 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+
+      expect(captured.activityPushes).toHaveLength(1);
+      const push = captured.activityPushes[0];
+      const expectedUnix = Math.floor((Date.now() + 8 * 60_000 + 20_000) / 1000);
+      expect(push.contentState.countdownTarget).toBe(expectedUnix - APPLE_EPOCH_OFFSET);
+      expect(push.aps['stale-date']).toBe(expectedUnix);
+
+      // Direct APNs helper clamp: a non-null target <= nowSeconds clamps to nowSeconds, not +45m.
+      const { sendLiveActivityUpdate, encodeActivityDate, LIVE_ACTIVITY_PRIORITY } = await import('../src/apns');
+      let sentStaleDate: number | undefined;
+      vi.stubGlobal('fetch', async (_url: RequestInfo | URL, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { aps: Record<string, number> };
+        sentStaleDate = body.aps['stale-date'];
+        return new Response('', { status: 200 });
+      });
+      await sendLiveActivityUpdate(
+        activityTokenFor(1),
+        {
+          statusText: 'Rain incoming',
+          countdownTarget: encodeActivityDate(new Date(Date.now() - 5_000)),
+          heroText: null,
+          subBold: 'Rain expected',
+          subRest: ' · next hour',
+          boldFirst: true,
+          rightText: '',
+          segments: [],
+          windowMinutes: 90,
+          midLabel: '+45 min',
+          endLabel: '+90 min',
+          flagText: null,
+          flagPosition: null,
+          precip: 'rain',
+        },
+        harness.env,
+        { event: 'update', priority: LIVE_ACTIVITY_PRIORITY.transition }
+      );
+      expect(sentStaleDate).toBe(Math.floor(Date.now() / 1000));
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+});

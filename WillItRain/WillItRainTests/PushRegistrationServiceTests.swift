@@ -678,4 +678,68 @@ final class PushRegistrationServiceTests: XCTestCase {
         XCTAssertEqual(receivedPath, "/unregister-activity")
         XCTAssertEqual(receivedBody?["token"], String(repeating: "ab", count: 32))
     }
+
+    // Startup race where a Live Activity push token arrives before /register confirms 200.
+    func testQueuedLiveActivityTokenReplaysAfterDeviceRegistrationSucceeds() async throws {
+        let activityToken = String(repeating: "cd", count: 32)
+        var requestedPaths: [String] = []
+        var receivedActivityToken: String?
+        URLProtocolStub.handler = { request in
+            let path = request.url?.path ?? ""
+            requestedPaths.append(path)
+            if path == "/register-activity" {
+                let body = try JSONDecoder().decode(
+                    [String: String].self,
+                    from: try URLProtocolStub.bodyData(from: request)
+                )
+                receivedActivityToken = body["activityToken"]
+            }
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                Data("{\"ok\":true}".utf8)
+            )
+        }
+        let service = PushRegistrationService(
+            baseURL: URL(string: "https://worker.test")!,
+            defaults: defaults,
+            session: session,
+            log: { _ in }
+        )
+        service.storeToken(Data(repeating: 0xab, count: 32))
+        XCTAssertFalse(service.isRemoteRegistrationActive)
+
+        // Activity starts before /register completes: token must be queued, not dropped.
+        await service.registerLiveActivityToken(activityToken)
+        XCTAssertEqual(requestedPaths, [])
+
+        // Once /register confirms 200, the queued activity token is replayed automatically.
+        let result = await service.registerLocation(lat: 37.35, lon: -122.05, leadTimeMinutes: 20)
+        XCTAssertEqual(result, .registered)
+        XCTAssertEqual(requestedPaths, ["/register", "/register-activity"])
+        XCTAssertEqual(receivedActivityToken, activityToken)
+    }
+
+    func testUnregisterLiveActivityClearsQueuedActivityToken() async {
+        var requestedPaths: [String] = []
+        URLProtocolStub.handler = { request in
+            requestedPaths.append(request.url?.path ?? "")
+            return (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                Data("{\"ok\":true}".utf8)
+            )
+        }
+        let service = PushRegistrationService(
+            baseURL: URL(string: "https://worker.test")!,
+            defaults: defaults,
+            session: session,
+            log: { _ in }
+        )
+        service.storeToken(Data(repeating: 0xab, count: 32))
+
+        await service.registerLiveActivityToken(String(repeating: "cd", count: 32))
+        await service.unregisterLiveActivity()
+        _ = await service.registerLocation(lat: 37.35, lon: -122.05, leadTimeMinutes: 20)
+
+        XCTAssertEqual(requestedPaths, ["/unregister-activity", "/register"])
+    }
 }

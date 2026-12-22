@@ -96,6 +96,7 @@ struct PrecipGlyph: View {
 
 struct LockScreenActivityView: View {
     let state: RainActivityAttributes.ContentState
+    var isStale: Bool = false
 
     private var style: LAStyle { LAStyle.of(state) }
 
@@ -139,7 +140,7 @@ struct LockScreenActivityView: View {
     private var heroRow: some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                HeroCountdownText(state: state, fontSize: 31)
+                HeroCountdownText(state: state, fontSize: 31, isStale: isStale)
                 contextLine
             }
             Spacer()
@@ -171,9 +172,11 @@ struct LockScreenActivityView: View {
 struct HeroCountdownText: View {
     let state: RainActivityAttributes.ContentState
     let fontSize: CGFloat
+    var isStale: Bool = false
+    var fallbackText: String? = nil
 
     var body: some View {
-        if let target = state.countdownTarget, target > .now {
+        if !isStale, let target = state.countdownTarget, target > .now {
             HStack(alignment: .firstTextBaseline, spacing: 3) {
                 // No .fixedSize here: forcing ideal-width measurement of the
                 // auto-ticking timer text crashes the extension's layout pass.
@@ -190,7 +193,7 @@ struct HeroCountdownText: View {
                     .foregroundStyle(.white.opacity(0.72))
             }
         } else {
-            Text(state.heroText ?? state.statusText)
+            Text(state.heroText ?? fallbackText ?? state.statusText)
                 .font(.system(size: fontSize * 0.84, weight: .heavy))
                 .foregroundStyle(.white)
         }
@@ -199,11 +202,12 @@ struct HeroCountdownText: View {
 
 struct CompactCountdownText: View {
     let state: RainActivityAttributes.ContentState
+    var isStale: Bool = false
 
     private var style: LAStyle { LAStyle.of(state) }
 
     var body: some View {
-        if let target = state.countdownTarget, target > .now {
+        if !isStale, let target = state.countdownTarget, target > .now {
             Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
                 .font(.system(size: 13, weight: .semibold))
                 .monospacedDigit()

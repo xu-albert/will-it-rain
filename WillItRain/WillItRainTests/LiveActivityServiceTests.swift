@@ -139,4 +139,65 @@ final class LiveActivityServiceTests: XCTestCase {
         await Task.yield()
         XCTAssertEqual(unregisterCount, 0)
     }
+
+    // MARK: - Stale date & background refresh cadence
+
+    func testStaleDateIsBoundedByCountdownTargetWhenSoonerThan45Minutes() throws {
+        let s = try state(periods: [period(from: 10, to: 40, type: .rain)])
+        let stale = LiveActivityService().makeStaleDate(now: now, state: s)
+        XCTAssertEqual(stale, minutes(10))
+    }
+
+    func testStaleDateCapsAt45MinutesWhenCountdownTargetIsFurtherOut() throws {
+        let s = try state(periods: [period(from: 60, to: 90, type: .rain)])
+        let stale = LiveActivityService().makeStaleDate(now: now, state: s)
+        XCTAssertEqual(stale, minutes(45))
+    }
+
+    func testStaleDateDefaultsTo45MinutesWhenCountdownTargetIsNil() throws {
+        let s = try state(periods: [period(from: 15, to: 25, type: .rain), period(from: 60, to: 80, type: .rain)])
+        XCTAssertNil(s.countdownTarget)
+        let stale = LiveActivityService().makeStaleDate(now: now, state: s)
+        XCTAssertEqual(stale, minutes(45))
+    }
+
+    func testStaleDateClampsPastCountdownTargetToNowInsteadOf45Minutes() throws {
+        var s = try state(periods: [period(from: 10, to: 40, type: .rain)])
+        s.countdownTarget = now.addingTimeInterval(-30)
+        let stale = LiveActivityService().makeStaleDate(now: now, state: s)
+        XCTAssertEqual(stale, now)
+    }
+
+    func testBackgroundIntervalShortensToCountdownTargetWhenSoonerThanDefault() {
+        XCTAssertEqual(
+            BackgroundRefresh.backgroundInterval(defaultInterval: 15 * 60, countdownTarget: minutes(6), now: now),
+            6 * 60
+        )
+        XCTAssertEqual(
+            BackgroundRefresh.backgroundInterval(defaultInterval: 15 * 60, countdownTarget: minutes(30), now: now),
+            15 * 60
+        )
+        XCTAssertEqual(
+            BackgroundRefresh.backgroundInterval(defaultInterval: 15 * 60, countdownTarget: nil, now: now),
+            15 * 60
+        )
+        XCTAssertEqual(
+            BackgroundRefresh.backgroundInterval(defaultInterval: 15 * 60, countdownTarget: now.addingTimeInterval(-60), now: now),
+            0
+        )
+    }
+
+    func testSubTwoMinuteTargetsOmitCountdownToAvoidStaleDateFloorFreeze() throws {
+        let approachingSoon = try state(periods: [period(from: 1, to: 20, type: .rain)])
+        XCTAssertNil(approachingSoon.countdownTarget)
+        XCTAssertEqual(approachingSoon.heroText, "Soon")
+
+        let endingSoon = try state(periods: [period(from: -10, to: 1, type: .rain)])
+        XCTAssertNil(endingSoon.countdownTarget)
+        XCTAssertEqual(endingSoon.heroText, "Ending")
+
+        let twoMinutesOut = try state(periods: [period(from: 2, to: 20, type: .rain)])
+        XCTAssertEqual(twoMinutesOut.countdownTarget, minutes(2))
+        XCTAssertNil(twoMinutesOut.heroText)
+    }
 }

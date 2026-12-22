@@ -26,6 +26,10 @@ final class PushRegistrationService {
     private let logObserver: ((String) -> Void)?
     private var retryTask: Task<Void, Never>?
     private var registrationChain: Task<Void, Never>?
+    /// Activity push token received before `/register` confirmed 200; replayed
+    /// as soon as remote device registration succeeds so the Worker can drive
+    /// updates for activities started during cold launch.
+    private var pendingActivityToken: String?
 
     init(
         baseURL: URL = URL(string: "https://will-it-rain.albertwxu.workers.dev")!,
@@ -220,6 +224,10 @@ final class PushRegistrationService {
                 }
                 retryTask = nil
                 emit(.info, "[Push] Registered with backend")
+                if forStoredToken, let queuedActivityToken = pendingActivityToken {
+                    pendingActivityToken = nil
+                    await registerLiveActivityToken(queuedActivityToken)
+                }
                 return .registered
             } else if let status = http?.statusCode, status == 202 || status == 429,
                       let deferred = try? JSONDecoder().decode(DeferredRegistration.self, from: data) {
@@ -302,11 +310,13 @@ final class PushRegistrationService {
     /// Send a Live Activity push token to the backend so it can push
     /// content-state updates (apns-push-type: liveactivity).
     func registerLiveActivityToken(_ activityToken: String) async {
-        guard let token = defaults.string(forKey: Self.deviceTokenKey) else { return }
-        guard isRemoteRegistrationActive else {
-            emit(.warning, "[Push] Skipping Live Activity token registration: remote device registration is not active")
+        guard let token = defaults.string(forKey: Self.deviceTokenKey),
+              isRemoteRegistrationActive else {
+            pendingActivityToken = activityToken
+            emit(.warning, "[Push] Skipping Live Activity token registration: remote device registration is not active (queued)")
             return
         }
+        pendingActivityToken = nil
         let url = baseURL.appendingPathComponent("register-activity")
 
         var request = URLRequest(url: url)
@@ -335,6 +345,7 @@ final class PushRegistrationService {
 
     /// Tell the backend the current Live Activity ended.
     func unregisterLiveActivity() async {
+        pendingActivityToken = nil
         guard let token = defaults.string(forKey: Self.deviceTokenKey) else { return }
         let url = baseURL.appendingPathComponent("unregister-activity")
 
@@ -376,6 +387,7 @@ final class PushRegistrationService {
         defaults.removeObject(forKey: Self.deviceTokenKey)
         defaults.set(false, forKey: Self.remoteRegistrationActiveKey)
         defaults.removeObject(forKey: Self.pendingRegistrationKey)
+        pendingActivityToken = nil
     }
 }
 
