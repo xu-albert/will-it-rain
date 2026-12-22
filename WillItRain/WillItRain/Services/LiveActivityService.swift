@@ -167,7 +167,8 @@ final class LiveActivityService {
                 endLabel: end,
                 flagText: nil,
                 flagPosition: nil,
-                precip: next.type.isWintry ? .wintry : .rain
+                precip: next.type.isWintry ? .wintry : .rain,
+                phase: .intermittent
             )
         }
 
@@ -197,7 +198,8 @@ final class LiveActivityService {
                 endLabel: end,
                 flagText: shortTime(current.end),
                 flagPosition: segments.first?.end,
-                precip: current.type.isWintry ? .wintry : .rain
+                precip: current.type.isWintry ? .wintry : .rain,
+                phase: .stopping
             )
         }
 
@@ -231,7 +233,8 @@ final class LiveActivityService {
             endLabel: end,
             flagText: shortTime(next.start),
             flagPosition: segments.first?.start,
-            precip: next.type.isWintry ? .wintry : .rain
+            precip: next.type.isWintry ? .wintry : .rain,
+            phase: .starting
         )
     }
 

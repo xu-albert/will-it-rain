@@ -5,6 +5,7 @@ import {
   DeviceRegistration,
   GridCell,
   LiveActivityContentState,
+  LiveActivityPhase,
   Precip,
   SummaryPeriod,
   WeatherKitForecast,
@@ -856,6 +857,7 @@ export default {
                 flagText: null,
                 flagPosition: null,
                 precip,
+                phase: 'ended',
               };
               await sendLiveActivityUpdate(activityToken, contentState, env, {
                 event: 'end',
@@ -969,6 +971,7 @@ export default {
                           statusText: copy.incoming,
                           countdownTarget: encodeActivityDate(new Date(upcomingMs)),
                           heroText: null,
+                          phase: 'starting',
                         }
                       : remainingMs > 0
                         ? {
@@ -976,12 +979,14 @@ export default {
                             statusText: copy.incoming,
                             countdownTarget: null,
                             heroText: 'Soon',
+                            phase: 'starting',
                           }
                         : {
                             ...baseState,
                             statusText: copy.fallingNow,
                             countdownTarget: null,
                             heroText: copy.fallingHero,
+                            phase: 'steady',
                           };
                   // The rain-start transition: the card is about rain on its way.
                   await sendLiveActivityUpdate(activityToken, contentState, env, {
@@ -1086,6 +1091,7 @@ export default {
                           countdownTarget: null,
                           heroText: copy.fallingHero,
                           subBold: 'no break in the next hour',
+                          phase: 'steady',
                         }
                       : canLiveCountdownEnd
                         ? {
@@ -1093,12 +1099,14 @@ export default {
                             countdownTarget: encodeActivityDate(new Date(rainEndMs)),
                             heroText: null,
                             subBold: `stops in about ${Math.max(1, minutesUntilEnd ?? 1)} min`,
+                            phase: 'stopping',
                           }
                         : {
                             ...baseState,
                             countdownTarget: null,
                             heroText: 'Ending',
                             subBold: 'stops in under 2 min',
+                            phase: 'stopping',
                           };
                   await sendLiveActivityUpdate(activityToken, contentState, env, {
                     event: 'update',
@@ -1582,36 +1590,59 @@ async function handleTestActivity(
   }
 
   // Absence is meaningful here (the legacy-payload case), so only an actual
-  // 'wintry' or 'rain' sets the field; anything else leaves it out.
+  // 'wintry' or 'rain' sets the field; anything else leaves it out. When precip
+  // is omitted, phase is omitted too so the payload mirrors an older Worker.
   const precip: Precip | undefined =
     body.precip === 'wintry' ? 'wintry' : body.precip === 'rain' ? 'rain' : undefined;
   const event = body.event === 'end' ? 'end' : 'update';
+  const phase: LiveActivityPhase | undefined =
+    precip !== undefined ? (event === 'end' ? 'ended' : 'starting') : undefined;
   const minutesUntil =
     typeof body.minutesUntil === 'number' && Number.isFinite(body.minutesUntil)
       ? Math.round(body.minutesUntil)
       : 25;
   const copy = copyFor(precip ?? 'rain');
 
-  // `precip` is required on LiveActivityContentState precisely so no production
-  // path can forget it — a payload without it silently reverts a snowing card
-  // to rain. This test needs to send exactly that payload on purpose, so it
-  // relaxes the field here and nowhere else.
-  const contentState: Omit<LiveActivityContentState, 'precip'> & { precip?: Precip } = {
-    statusText: copy.incoming,
-    countdownTarget: encodeActivityDate(new Date(Date.now() + minutesUntil * 60000)),
-    heroText: null,
-    subBold: copy.expected,
-    subRest: ' · test push',
-    boldFirst: true,
-    rightText: 'Test',
-    segments: [{ start: 0.2, end: 0.6 }],
-    windowMinutes: ACTIVITY_WINDOW_MINUTES,
-    midLabel: '+45 min',
-    endLabel: '+90 min',
-    flagText: null,
-    flagPosition: null,
-  };
+  // `precip` and `phase` are required on LiveActivityContentState so no
+  // production path can forget them. This test endpoint relaxes both so it can
+  // still send a legacy payload on purpose.
+  const contentState: Omit<LiveActivityContentState, 'precip' | 'phase'> & {
+    precip?: Precip;
+    phase?: LiveActivityPhase;
+  } =
+    event === 'end'
+      ? {
+          statusText: copy.ended,
+          countdownTarget: null,
+          heroText: 'Clear',
+          subBold: copy.hasStopped,
+          subRest: '',
+          boldFirst: true,
+          rightText: 'Test',
+          segments: [],
+          windowMinutes: ACTIVITY_WINDOW_MINUTES,
+          midLabel: '+45 min',
+          endLabel: '+90 min',
+          flagText: null,
+          flagPosition: null,
+        }
+      : {
+          statusText: copy.incoming,
+          countdownTarget: encodeActivityDate(new Date(Date.now() + minutesUntil * 60000)),
+          heroText: null,
+          subBold: copy.expected,
+          subRest: ' · test push',
+          boldFirst: true,
+          rightText: 'Test',
+          segments: [{ start: 0.2, end: 0.6 }],
+          windowMinutes: ACTIVITY_WINDOW_MINUTES,
+          midLabel: '+45 min',
+          endLabel: '+90 min',
+          flagText: null,
+          flagPosition: null,
+        };
   if (precip) contentState.precip = precip;
+  if (phase) contentState.phase = phase;
 
   try {
     // A hand-sent test push is one the operator wants to see now, so it goes
@@ -1624,7 +1655,7 @@ async function handleTestActivity(
     // now rather than letting the next precipitating tick spend a push on a
     // token APNs will reject before discardDeadActivityToken reaps it.
     if (event === 'end') await clearActivityToken(body.token, env);
-    return json({ ok: true, event, precip: precip ?? null, minutesUntil });
+    return json({ ok: true, event, precip: precip ?? null, phase: phase ?? null, minutesUntil });
   } catch (err) {
     await discardDeadActivityToken(body.token, err, env);
     reqLog.code = 'apns_failed';

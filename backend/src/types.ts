@@ -136,6 +136,9 @@ export interface LiveActivitySegment {
 // Mirrors the widget's `RainActivityAttributes.Precip`.
 export type Precip = 'rain' | 'wintry';
 
+// Mirrors the widget's `RainActivityAttributes.Phase`.
+export type LiveActivityPhase = 'starting' | 'stopping' | 'steady' | 'intermittent' | 'ended';
+
 export interface LiveActivityContentState {
   statusText: string;
   countdownTarget: number | null; // seconds since 2001-01-01 (see apns.ts encodeActivityDate)
@@ -154,4 +157,8 @@ export interface LiveActivityContentState {
   // full replacement, not a merge, so omitting it would decode as nil on the
   // widget and revert a snowing card to rain visuals on the next cron tick.
   precip: Precip;
+  // Explicit transition phase so Dynamic Island unambiguously distinguishes
+  // starting vs stopping countdowns. Required on every production push for the
+  // same full-replacement reason as `precip`.
+  phase: LiveActivityPhase;
 }

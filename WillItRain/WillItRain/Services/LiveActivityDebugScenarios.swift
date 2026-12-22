@@ -7,12 +7,13 @@ import Foundation
 ///
 ///   -liveActivityScenario A | B | C      rain     (docs/design/live-activity/v3-final.png)
 ///   -liveActivityScenario AS | BS | CS   wintry   (snow-mockup-v3.html, variant W1b)
-///   -liveActivityScenario BX             legacy payload with `precip` absent
+///   -liveActivityScenario S | E          steady rain / ended rain
+///   -liveActivityScenario BX             legacy payload with `precip` and `phase` absent
 ///
-/// BX exists because a missing `precip` is the one failure mode that produces no
-/// error: if the field were ever made non-optional, ActivityKit would fail to
-/// decode pushes from an older Worker and the card would freeze rather than
-/// degrade. BX must render exactly like B.
+/// BX exists because missing optional wire fields are the failure mode that produces
+/// no error: if either field were ever made non-optional, ActivityKit would fail to
+/// decode pushes from an older Worker and the card would freeze rather than degrade.
+/// BX must render identically to B.
 extension LiveActivityService {
     enum DebugScenario: String {
         case a = "A"
@@ -22,30 +23,34 @@ extension LiveActivityService {
         case bWintry = "BS"
         case cWintry = "CS"
         case bLegacy = "BX"
+        case steady = "S"
+        case ended = "E"
 
         /// Base geometry per design state, shared by the rain and wintry runs so
         /// the two differ only in styling and copy.
-        private enum Shape { case approaching, active, intermittent }
+        private enum Shape { case approaching, active, intermittent, steady, ended }
 
         private var shape: Shape {
             switch self {
             case .a, .aWintry: return .approaching
             case .b, .bWintry, .bLegacy: return .active
             case .c, .cWintry: return .intermittent
+            case .steady: return .steady
+            case .ended: return .ended
             }
         }
 
         private var isWintry: Bool {
             switch self {
             case .aWintry, .bWintry, .cWintry: return true
-            case .a, .b, .c, .bLegacy: return false
+            case .a, .b, .c, .bLegacy, .steady, .ended: return false
             }
         }
 
         var contentState: RainActivityAttributes.ContentState {
             let now = Date()
-            // .bLegacy deliberately leaves this nil to mimic a payload from a Worker
-            // that predates the field (anything before 1.1.2).
+            // .bLegacy deliberately leaves precip and phase nil to mimic a payload
+            // from an older Worker that predates both fields.
             let precip: RainActivityAttributes.Precip? =
                 self == .bLegacy ? nil : (isWintry ? .wintry : .rain)
 
@@ -66,7 +71,8 @@ extension LiveActivityService {
                     endLabel: "+2 hr",
                     flagText: "4:33",
                     flagPosition: 0.16,
-                    precip: precip
+                    precip: precip,
+                    phase: .starting
                 )
 
             case .active:
@@ -85,7 +91,8 @@ extension LiveActivityService {
                     endLabel: "+90 min",
                     flagText: "4:33",
                     flagPosition: 0.43,
-                    precip: precip
+                    precip: precip,
+                    phase: self == .bLegacy ? nil : .stopping
                 )
 
             case .intermittent:
@@ -108,7 +115,46 @@ extension LiveActivityService {
                     endLabel: "+4 hr",
                     flagText: nil,
                     flagPosition: nil,
-                    precip: precip
+                    precip: precip,
+                    phase: .intermittent
+                )
+
+            case .steady:
+                return .init(
+                    statusText: "Raining now",
+                    countdownTarget: nil,
+                    heroText: "Raining",
+                    subBold: "no break in the next hour",
+                    subRest: "Raining · ",
+                    boldFirst: false,
+                    rightText: "Moderate",
+                    segments: [.init(start: 0.0, end: 1.0)],
+                    windowMinutes: 90,
+                    midLabel: "+45 min",
+                    endLabel: "+90 min",
+                    flagText: nil,
+                    flagPosition: nil,
+                    precip: precip,
+                    phase: .steady
+                )
+
+            case .ended:
+                return .init(
+                    statusText: "Rain ended",
+                    countdownTarget: nil,
+                    heroText: "Clear",
+                    subBold: "Rain has stopped",
+                    subRest: "",
+                    boldFirst: true,
+                    rightText: "",
+                    segments: [],
+                    windowMinutes: 90,
+                    midLabel: "+45 min",
+                    endLabel: "+90 min",
+                    flagText: nil,
+                    flagPosition: nil,
+                    precip: precip,
+                    phase: .ended
                 )
             }
         }

@@ -44,6 +44,8 @@ struct LAStyle {
         LinearGradient(colors: [accent, accentDeep], startPoint: .leading, endPoint: .trailing)
     }
 
+    static let cutout = Color(red: 0x0B / 255, green: 0x15 / 255, blue: 0x24 / 255)
+
     static let rain = LAStyle(
         accent: Color(red: 0x54 / 255, green: 0xC3 / 255, blue: 0xF5 / 255),
         accentDeep: Color(red: 0x38 / 255, green: 0xAD / 255, blue: 0xE7 / 255),
@@ -78,17 +80,302 @@ struct LAStyle {
 }
 
 #if canImport(ActivityKit)
-/// The Dynamic Island's precipitation glyph. This slot is deliberately NOT the
-/// app icon: it says what the weather is doing, not whose app is saying it,
-/// which is why it turns into a snowflake on wintry precipitation.
-struct PrecipGlyph: View {
-    let style: LAStyle
+/// Non-color phase badge: hollow accent ring + outlined drop/snowflake for
+/// approaching precipitation; solid accent disc + dark cutout glyph for active
+/// precipitation; distinct icons for intermittent and ended states.
+struct PhaseBadgeView: View {
+    let state: RainActivityAttributes.ContentState
     let size: CGFloat
 
+    private var style: LAStyle { LAStyle.of(state) }
+    private var isWintry: Bool { state.precip == .wintry }
+
     var body: some View {
-        Image(systemName: style.glyph)
-            .font(.system(size: size))
-            .foregroundStyle(style.accent)
+        switch state.resolvedPhase {
+        case .starting:
+            ZStack {
+                Circle()
+                    .strokeBorder(style.accent, lineWidth: 1.5)
+                Image(systemName: isWintry ? "snowflake" : "drop")
+                    .font(.system(size: size * 0.54, weight: .semibold))
+                    .foregroundStyle(style.accent)
+            }
+            .frame(width: size, height: size)
+
+        case .stopping, .steady:
+            ZStack {
+                Circle()
+                    .fill(style.accent)
+                Image(systemName: isWintry ? "snowflake" : "drop.fill")
+                    .font(.system(size: size * 0.54, weight: .semibold))
+                    .foregroundStyle(LAStyle.cutout)
+            }
+            .frame(width: size, height: size)
+
+        case .intermittent:
+            Image(systemName: isWintry ? "cloud.snow.fill" : "cloud.rain.fill")
+                .font(.system(size: size * 0.78))
+                .foregroundStyle(style.accent)
+                .frame(width: size, height: size)
+
+        case .ended:
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: size * 0.84, weight: .semibold))
+                .foregroundStyle(style.accent)
+                .frame(width: size, height: size)
+        }
+    }
+}
+
+struct CompactLeadingPhaseView: View {
+    let state: RainActivityAttributes.ContentState
+
+    var body: some View {
+        PhaseBadgeView(state: state, size: 19)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(state.compactLeadingAccessibilityLabel)
+    }
+}
+
+/// Minimal Dynamic Island view (`36.7 pt` circle): combines the hollow-ring vs
+/// solid-disc silhouette with a tiny `Start` / `Stop` / `Now` label and a live
+/// ticking VoiceOver representation when a countdown is active.
+struct MinimalPhaseView: View {
+    let state: RainActivityAttributes.ContentState
+    var isStale: Bool = false
+
+    private var style: LAStyle { LAStyle.of(state) }
+    private var isWintry: Bool { state.precip == .wintry }
+
+    var body: some View {
+        let content = minimalContent
+        if !isStale, let target = state.countdownTarget, target > .now {
+            content
+                .accessibilityRepresentation {
+                    HStack {
+                        Text(state.countdownLeadPhrase)
+                        Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.updatesFrequently)
+                }
+        } else {
+            content
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(state.staticAccessibilitySummary(isStale: isStale || state.countdownTarget != nil))
+        }
+    }
+
+    @ViewBuilder
+    private var minimalContent: some View {
+        switch state.resolvedPhase {
+        case .starting:
+            ZStack {
+                Circle()
+                    .strokeBorder(style.accent, lineWidth: 1.5)
+                VStack(spacing: 1) {
+                    Image(systemName: isWintry ? "snowflake" : "drop")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(style.accent)
+                    Text(state.minimalPhaseLabel ?? "Start")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(style.compact)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .frame(width: 34, height: 34)
+
+        case .stopping, .steady:
+            ZStack {
+                Circle()
+                    .fill(style.accent)
+                VStack(spacing: 1) {
+                    Image(systemName: isWintry ? "snowflake" : "drop.fill")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(LAStyle.cutout)
+                    Text(state.minimalPhaseLabel ?? "Stop")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(LAStyle.cutout)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+            }
+            .frame(width: 34, height: 34)
+
+        case .intermittent:
+            Image(systemName: isWintry ? "cloud.snow.fill" : "cloud.rain.fill")
+                .font(.system(size: 14))
+                .foregroundStyle(style.accent)
+
+        case .ended:
+            Image(systemName: "checkmark.circle")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(style.accent)
+        }
+    }
+}
+
+/// Expanded leading Dynamic Island view: keeps copy short (`Dry now` vs
+/// `Raining now`) so it stays single-line beside the TrueDepth camera.
+struct ExpandedLeadingView: View {
+    let state: RainActivityAttributes.ContentState
+
+    var body: some View {
+        HStack(spacing: 6) {
+            PhaseBadgeView(state: state, size: 15)
+                .accessibilityHidden(true)
+            Text(state.expandedLeadingText)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(state.resolvedPhase == .starting ? .white.opacity(0.85) : .white)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
+        }
+    }
+}
+
+/// Full-width hero row in `DynamicIslandExpandedRegion(.bottom)` directly above
+/// `SlimTrackView`. Stale or elapsed targets must render `fallbackText` rather
+/// than an auto-ticking timer so expired countdowns never freeze at `0:00`.
+struct ExpandedCountdownRow: View {
+    let state: RainActivityAttributes.ContentState
+    var isStale: Bool = false
+    var fallbackText: String = "Updating"
+
+    var body: some View {
+        if !isStale, let target = state.countdownTarget, target > .now {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(state.countdownLeadPhrase)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 8)
+                // No .fixedSize here: forcing ideal-width measurement of the
+                // auto-ticking timer text crashes the extension's layout pass.
+                Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
+                    .font(.system(size: 21, weight: .heavy))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: 96, alignment: .trailing)
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityAddTraits(.updatesFrequently)
+        } else if isStale || state.countdownTarget != nil {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(nonCountdownCopy.title)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.72))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 8)
+                Text(fallbackText)
+                    .font(.system(size: 17, weight: .heavy))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(state.staticAccessibilitySummary(isStale: true))
+        } else {
+            let (title, detail, highlightDetail) = nonCountdownCopy
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Text(title)
+                    .font(.system(size: 15.5, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                if !detail.isEmpty {
+                    Spacer(minLength: 8)
+                    Text(detail)
+                        .font(.system(size: highlightDetail ? 17 : 13, weight: highlightDetail ? .heavy : .semibold))
+                        .foregroundStyle(highlightDetail ? .white : .white.opacity(0.75))
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.85)
+                }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(state.staticAccessibilitySummary(isStale: false))
+        }
+    }
+
+    private var nonCountdownCopy: (title: String, detail: String, highlightDetail: Bool) {
+        switch state.resolvedPhase {
+        case .starting:
+            return ("\(state.precipNoun) starts", state.heroText ?? "Soon", true)
+        case .stopping:
+            return ("\(state.precipNoun) stops", state.heroText ?? "Ending", true)
+        case .steady:
+            return ("Steady \(state.precipNoun.lowercased())", state.subBold, false)
+        case .intermittent:
+            return (state.heroText ?? "Showers", state.subBold, false)
+        case .ended:
+            return ("Clear now", state.subBold, false)
+        }
+    }
+}
+
+/// Stacked trailing Dynamic Island compact view: `Starts` / `Stops` (9 pt) above
+/// the 12 pt live countdown when active; explicit short status (`Soon`, `Ending`,
+/// `Now`, `On/off`, `Clear`) when non-countdown; cloud icon when stale or expired
+/// so a countdown never clamps to `0:00`.
+struct CompactCountdownView: View {
+    let state: RainActivityAttributes.ContentState
+    var isStale: Bool = false
+
+    private var style: LAStyle { LAStyle.of(state) }
+
+    var body: some View {
+        if !isStale, let target = state.countdownTarget, target > .now {
+            VStack(alignment: .trailing, spacing: 1) {
+                Text(state.compactPhaseLabel)
+                    .font(.system(size: 9, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.78))
+                    .lineLimit(1)
+                    .accessibilityHidden(true)
+                Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
+                    .font(.system(size: 12, weight: .semibold))
+                    .monospacedDigit()
+                    .foregroundStyle(style.compact)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                    .frame(maxWidth: 46, alignment: .trailing)
+                    .multilineTextAlignment(.trailing)
+            }
+            .accessibilityRepresentation {
+                HStack {
+                    Text(state.countdownLeadPhrase)
+                    Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.updatesFrequently)
+            }
+        } else if isStale || state.countdownTarget != nil {
+            Image(systemName: state.precip == .wintry ? "cloud.snow.fill" : "cloud.rain.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(style.compact)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(state.staticAccessibilitySummary(isStale: true))
+        } else {
+            Text(nonCountdownCompactLabel)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(style.compact)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(maxWidth: 46, alignment: .trailing)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(state.staticAccessibilitySummary(isStale: false))
+        }
+    }
+
+    private var nonCountdownCompactLabel: String {
+        switch state.resolvedPhase {
+        case .starting: return state.heroText ?? "Soon"
+        case .stopping: return state.heroText ?? "Ending"
+        case .steady, .intermittent, .ended: return state.compactPhaseLabel
+        }
     }
 }
 
@@ -173,7 +460,6 @@ struct HeroCountdownText: View {
     let state: RainActivityAttributes.ContentState
     let fontSize: CGFloat
     var isStale: Bool = false
-    var fallbackText: String? = nil
 
     var body: some View {
         if !isStale, let target = state.countdownTarget, target > .now {
@@ -193,31 +479,9 @@ struct HeroCountdownText: View {
                     .foregroundStyle(.white.opacity(0.72))
             }
         } else {
-            Text(state.heroText ?? fallbackText ?? state.statusText)
+            Text(state.heroText ?? state.statusText)
                 .font(.system(size: fontSize * 0.84, weight: .heavy))
                 .foregroundStyle(.white)
-        }
-    }
-}
-
-struct CompactCountdownText: View {
-    let state: RainActivityAttributes.ContentState
-    var isStale: Bool = false
-
-    private var style: LAStyle { LAStyle.of(state) }
-
-    var body: some View {
-        if !isStale, let target = state.countdownTarget, target > .now {
-            Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
-                .font(.system(size: 13, weight: .semibold))
-                .monospacedDigit()
-                .foregroundStyle(style.compact)
-                .frame(maxWidth: 46)
-                .multilineTextAlignment(.trailing)
-        } else {
-            Image(systemName: state.precip == .wintry ? "cloud.snow.fill" : "cloud.rain.fill")
-                .font(.system(size: 12))
-                .foregroundStyle(style.compact)
         }
     }
 }
@@ -228,6 +492,7 @@ struct CompactCountdownText: View {
 /// faint hour dots, a white "now" dot, labels below, optional time flag above.
 struct SlimTrackView: View {
     let state: RainActivityAttributes.ContentState
+    var showPhaseFlag: Bool = false
 
     private var style: LAStyle { LAStyle.of(state) }
 
@@ -248,11 +513,17 @@ struct SlimTrackView: View {
                 ZStack(alignment: .leading) {
                     // flag above the track
                     if let flag = state.flagText, let pos = state.flagPosition {
-                        Text(flag)
+                        let label = showPhaseFlag ? state.phaseFlagText(for: flag) : flag
+                        // 12-hour strings like "Starts 12:45 PM" are ~74 pt wide;
+                        // size the edge inset from label length so flags never clip.
+                        let halfFlag: CGFloat = showPhaseFlag
+                            ? max(38, CGFloat(label.count) * 3.1 + 4)
+                            : 12
+                        Text(label)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(style.flag)
                             .fixedSize()
-                            .position(x: min(max(pos * w, 12), w - 12), y: 0)
+                            .position(x: min(max(pos * w, halfFlag), max(halfFlag, w - halfFlag)), y: 0)
                     }
                     // Rail and segments carry no y-offset on purpose. The ZStack
                     // centres them in this 16pt frame, i.e. on y=8 — the same
@@ -307,6 +578,8 @@ struct SlimTrackView: View {
             .foregroundStyle(.white.opacity(0.4))
             .padding(.top, 5)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(state.trackAccessibilitySummary)
     }
 }
 #endif
