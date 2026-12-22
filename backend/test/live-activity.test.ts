@@ -1417,3 +1417,106 @@ describe('/test-cron dryRun', () => {
     expect(captured.alertPushes).toBe(1);
   });
 });
+
+// Regression coverage for expired 0:00 Dynamic Island Live Activity states.
+describe('preventing expired 0:00 Live Activity states', () => {
+  const APPLE_EPOCH_OFFSET = 978307200;
+
+  it('ends a stranded Live Activity and clears its token on a dry tick (W1/W2)', async () => {
+    const harness = makeHarness({ signingKey });
+    const now = Date.now();
+    await plantWithActivity(harness, 1, now);
+
+    const captured = await tick(harness, (t) =>
+      forecast(t, () => false, { firstMinuteOffsetMinutes: -1, summary: [{ condition: 'clear' }] })
+    );
+
+    expect(captured.alertPushes).toBe(0);
+    expect(captured.activityPushes).toHaveLength(1);
+    expect(captured.activityPushes[0].event).toBe('end');
+    expect(captured.activityPushes[0].priority).toBe('10');
+    expect(captured.activityPushes[0].contentState).toMatchObject({
+      statusText: 'Rain ended',
+      countdownTarget: null,
+      heroText: 'Clear',
+      segments: [],
+      precip: 'rain',
+    });
+    expect(harness.kv.raw(`activity:${fakeToken(1)}`)).toBeUndefined();
+  });
+
+  it('sends nothing on a dry tick when no device has an active Live Activity', async () => {
+    const harness = makeHarness({ signingKey });
+    await plantWithActivity(harness, 1, Date.now(), { withActivity: false });
+
+    const captured = await tick(harness, (t) =>
+      forecast(t, () => false, { firstMinuteOffsetMinutes: -1 })
+    );
+
+    expect(captured.alertPushes).toBe(0);
+    expect(captured.activityPushes).toHaveLength(0);
+  });
+
+  it('never emits a past countdownTarget when rainStart is already in the past within slack (W3)', async () => {
+    const harness = makeHarness({ signingKey });
+    const now = Date.now();
+    await plantWithActivity(harness, 1, now);
+
+    // Feed starts 2 minutes ago: minutes[0] dry at -2m, minutes[1] wet at -1m.
+    const captured = await tick(harness, (t) =>
+      forecast(t, (i) => i >= 1, { firstMinuteOffsetMinutes: -2, summary: [{ condition: 'rain' }] })
+    );
+
+    expect(captured.activityPushes).toHaveLength(1);
+    const state = captured.activityPushes[0].contentState;
+    expect(state.countdownTarget).toBeNull();
+    expect(state.statusText).toBe('Raining now');
+    expect(state.heroText).toBe('Raining');
+  });
+
+  it('preserves a strictly future countdownTarget when rainStart is +20s ahead and rounds to 0 min (W3b)', async () => {
+    const harness = makeHarness({ signingKey });
+    const now = Date.now();
+    await plantWithActivity(harness, 1, now);
+
+    const captured = await tick(harness, (t) => ({
+      forecastNextHour: {
+        minutes: Array.from({ length: 60 }, (_, i) => ({
+          startTime: new Date(t - 40_000 + i * 60_000).toISOString(),
+          precipitationChance: i >= 1 ? 0.9 : 0,
+          precipitationIntensity: i >= 1 ? 2 : 0,
+        })),
+        summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+      },
+    }));
+
+    expect(captured.activityPushes).toHaveLength(1);
+    const target = captured.activityPushes[0].contentState.countdownTarget as number;
+    expect(target).toBeGreaterThanOrEqual(now / 1000 - APPLE_EPOCH_OFFSET + 15);
+  });
+
+  it('still updates an approaching Live Activity when rainStartEnabled is false (W4)', async () => {
+    const harness = makeHarness({ signingKey });
+    await plantWithActivity(harness, 1, Date.now(), { rainStartEnabled: false });
+
+    const captured = await tick(harness, rainAt(10));
+
+    expect(captured.alertPushes).toBe(0);
+    expect(captured.activityPushes).toHaveLength(1);
+    expect(captured.activityPushes[0].event).toBe('update');
+    expect(captured.activityPushes[0].contentState.statusText).toBe('Rain incoming');
+  });
+
+  it('bounds APNs stale-date to countdownTarget instead of always +45m', async () => {
+    const harness = makeHarness({ signingKey });
+    await plantWithActivity(harness, 1, Date.now());
+
+    const captured = await tick(harness, rainingUntil(8));
+
+    expect(captured.activityPushes).toHaveLength(1);
+    const push = captured.activityPushes[0];
+    const targetApple = push.contentState.countdownTarget as number;
+    const targetUnix = Math.floor(targetApple + APPLE_EPOCH_OFFSET);
+    expect(push.aps['stale-date']).toBe(targetUnix);
+  });
+});

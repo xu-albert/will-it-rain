@@ -9,7 +9,7 @@ import WidgetKit
 struct RainLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: RainActivityAttributes.self) { context in
-            LockScreenActivityView(state: context.state)
+            LockScreenActivityView(state: context.state, isStale: context.isStale)
                 .activityBackgroundTint(LACardPalette.bgBottom)
                 .activitySystemActionForegroundColor(.white)
         } dynamicIsland: { context in
@@ -25,8 +25,13 @@ struct RainLiveActivity: Widget {
                     .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    HeroCountdownText(state: context.state, fontSize: 18)
-                        .padding(.trailing, 4)
+                    HeroCountdownText(
+                        state: context.state,
+                        fontSize: 18,
+                        isStale: context.isStale,
+                        fallbackText: "Updating"
+                    )
+                    .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
                     SlimTrackView(state: context.state)
@@ -36,7 +41,7 @@ struct RainLiveActivity: Widget {
             } compactLeading: {
                 PrecipGlyph(style: style, size: 15)
             } compactTrailing: {
-                CompactCountdownText(state: context.state)
+                CompactCountdownText(state: context.state, isStale: context.isStale)
             } minimal: {
                 PrecipGlyph(style: style, size: 15)
             }

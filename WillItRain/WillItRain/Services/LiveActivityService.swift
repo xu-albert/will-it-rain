@@ -51,7 +51,7 @@ final class LiveActivityService {
             return
         }
 
-        let content = ActivityContent(state: state, staleDate: now.addingTimeInterval(45 * 60))
+        let content = ActivityContent(state: state, staleDate: makeStaleDate(now: now, state: state))
         if let activity = Activity<RainActivityAttributes>.activities.first {
             // ActivityKit activities survive an app relaunch. Reattach the
             // token observer before updating so the Worker receives the
@@ -95,6 +95,26 @@ final class LiveActivityService {
                 AppLogger.activity.info("Live Activity push token received")
                 await PushRegistrationService.shared.registerLiveActivityToken(hex)
             }
+        }
+    }
+
+    func makeStaleDate(now: Date, state: RainActivityAttributes.ContentState) -> Date {
+        let defaultStale = now.addingTimeInterval(45 * 60)
+        guard let target = state.countdownTarget, target > now else {
+            return defaultStale
+        }
+        return min(target, defaultStale)
+    }
+
+    func hasExpiredOrStaleActivity(now: Date = Date()) -> Bool {
+        Activity<RainActivityAttributes>.activities.contains { activity in
+            if let staleDate = activity.content.staleDate, staleDate <= now {
+                return true
+            }
+            if let target = activity.content.state.countdownTarget, target <= now {
+                return true
+            }
+            return false
         }
     }
 

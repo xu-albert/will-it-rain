@@ -89,6 +89,8 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             if case .error(.locationDenied) = appState {
                 Task { await fetchWeather() }
+            } else if LiveActivityService.shared.hasExpiredOrStaleActivity() {
+                Task { await fetchWeather() }
             } else {
                 Task { await renewPushRegistration() }
             }

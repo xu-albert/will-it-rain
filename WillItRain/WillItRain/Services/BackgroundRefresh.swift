@@ -7,6 +7,19 @@ import Foundation
 enum BackgroundRefresh {
     static let identifier = "com.willitrain.refresh"
 
+    /// Shortens the background refresh interval when an active Live Activity's
+    /// countdown ends sooner than the default 15-minute cadence.
+    static func backgroundInterval(
+        defaultInterval: TimeInterval = 15 * 60,
+        countdownTarget: Date?,
+        now: Date = Date()
+    ) -> TimeInterval {
+        guard let target = countdownTarget, target > now else {
+            return defaultInterval
+        }
+        return min(defaultInterval, target.timeIntervalSince(now))
+    }
+
     /// The next weather poll, brought forward to a waiting registration's retry
     /// time when that comes sooner.
     static func schedule(after interval: TimeInterval) {

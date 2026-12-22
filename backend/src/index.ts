@@ -687,12 +687,17 @@ export default {
               ? afterBreak
               : undefined;
 
-          // Nothing to say only when it is dry now and stays dry. Steady rain —
-          // wet now with no dry minute anywhere in the series, so neither
-          // rainStart nor rainEnd exists — sends no alert, but a running Live
-          // Activity still needs its refresh: returning here left the card
-          // frozen on whatever the last push said for as long as the rain held.
-          if (!rainingNow && !rainStart) return;
+          // Nothing to say only when it is dry now, stays dry, and no device in
+          // this cell has an active Live Activity waiting to be ended. Steady
+          // rain (rainingNow with no rainEnd) still refreshes running cards,
+          // and a dry tick with an active token sends the terminal `end` push
+          // so a countdown that expired between 10-minute ticks never sits at
+          // 0:00 indefinitely.
+          const hasActiveLiveActivity =
+            !rainingNow &&
+            !rainStart &&
+            grid.devices.some((d) => !pendingReaps.has(d.token) && activityTokens.has(d.token));
+          if (!rainingNow && !rainStart && !hasActiveLiveActivity) return;
           const minutesUntilEnd = rainEnd
             ? Math.round((new Date(rainEnd.startTime).getTime() - now) / 60000)
             : undefined;
@@ -830,9 +835,64 @@ export default {
           for (const device of grid.devices) {
             if (pendingReaps.has(device.token)) continue;
             const activityToken = activityTokens.get(device.token);
+            if (!rainingNow && !rainStart) {
+              if (activityToken && budget.spend()) {
+                let shouldClearEndedToken = false;
+                try {
+                  const contentState: LiveActivityContentState = {
+                    statusText: copy.ended,
+                    countdownTarget: null,
+                    heroText: 'Clear',
+                    subBold: copy.hasStopped,
+                    subRest: '',
+                    boldFirst: true,
+                    rightText: '',
+                    segments: [],
+                    windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                    midLabel: '+45 min',
+                    endLabel: '+90 min',
+                    flagText: null,
+                    flagPosition: null,
+                    precip,
+                  };
+                  await sendLiveActivityUpdate(activityToken, contentState, env, {
+                    event: 'end',
+                    priority: LIVE_ACTIVITY_PRIORITY.transition,
+                  });
+                  activitySent += 1;
+                  shouldClearEndedToken = true;
+                  logInfo('activity.sent', {
+                    gridKey: grid.gridKey,
+                    kind: 'dry_end',
+                    activityEvent: 'end',
+                    priority: LIVE_ACTIVITY_PRIORITY.transition,
+                    precip,
+                  });
+                } catch (err) {
+                  activityFailed += 1;
+                  logError('activity.failed', {
+                    gridKey: grid.gridKey,
+                    kind: 'dry_end',
+                    status: err instanceof APNsError ? err.status : undefined,
+                    reason: err instanceof APNsError ? err.reason : undefined,
+                    timeout: isTimeoutError(err),
+                    error: formatError(err),
+                  });
+                  await discardDeadActivityToken(device.token, err, env);
+                }
+                if (shouldClearEndedToken) {
+                  try {
+                    await clearActivityToken(device.token, env);
+                  } catch {
+                  }
+                }
+              }
+              continue;
+            }
             const alertsQuiet = isInQuietHours(device, new Date(now));
-            if (rainStart && device.rainStartEnabled !== false) {
-              const minutesUntilRain = Math.round((new Date(rainStart.startTime).getTime() - now) / 60000);
+            if (rainStart) {
+              const rainStartMs = new Date(rainStart.startTime).getTime();
+              const minutesUntilRain = Math.round((rainStartMs - now) / 60000);
               // Widened by one cron period: at a 10-minute lead time the alert window
               // equalled the tick period exactly, so a tick could see rain at 10.6m
               // (rounds to 11, no alert) and the next tick fire with under a minute to
@@ -846,7 +906,7 @@ export default {
                 minutesUntilRain <= device.leadTimeMinutes + CRON_PERIOD_MINUTES &&
                 minutesUntilRain >= -START_SLACK_MINUTES
               ) {
-                if (!alertsQuiet) {
+                if (device.rainStartEnabled !== false && !alertsQuiet) {
                   const sent = await notifyOnce(device, 'start', rainStart.startTime, () =>
                     sendRainAlert(
                       device.token,
@@ -865,30 +925,50 @@ export default {
                   }
                 }
 
-                // Live Activity: rain incoming (State A). Only relevant within the same
-                // lead-time window as the alert above; a push failure here must never
-                // break the alert-push loop.
+                // Live Activity: rain incoming (State A). Ungated from
+                // rainStartEnabled just like State B below, and never emits a
+                // countdownTarget <= now: future onsets keep their exact start
+                // timestamp (avoiding +20s rounding to 0), while past-slack
+                // onsets switch to the falling-now hero with no dead timer.
                 if (activityToken && budget.spend()) {
                   try {
                     const segments = computeSegments(minutes, isWet, now, ACTIVITY_WINDOW_MINUTES);
-                    const contentState: LiveActivityContentState = {
-                      statusText: copy.incoming,
-                      countdownTarget: encodeActivityDate(new Date(now + minutesUntilRain * 60000)),
-                      heroText: null,
-                      subBold: copy.expected,
-                      subRest: ' · next hour',
-                      boldFirst: true,
-                      rightText: '',
-                      segments,
-                      windowMinutes: ACTIVITY_WINDOW_MINUTES,
-                      midLabel: '+45 min',
-                      endLabel: '+90 min',
-                      // No flag from the server: DeviceRegistration has no timezone, so a
-                      // clock time would render in UTC. The app's own refreshes set it.
-                      flagText: null,
-                      flagPosition: null,
-                      precip,
-                    };
+                    const isFutureOnset = rainStartMs > now;
+                    const contentState: LiveActivityContentState = isFutureOnset
+                      ? {
+                          statusText: copy.incoming,
+                          countdownTarget: encodeActivityDate(new Date(rainStartMs)),
+                          heroText: null,
+                          subBold: copy.expected,
+                          subRest: ' · next hour',
+                          boldFirst: true,
+                          rightText: '',
+                          segments,
+                          windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                          midLabel: '+45 min',
+                          endLabel: '+90 min',
+                          // No flag from the server: DeviceRegistration has no timezone, so a
+                          // clock time would render in UTC. The app's own refreshes set it.
+                          flagText: null,
+                          flagPosition: null,
+                          precip,
+                        }
+                      : {
+                          statusText: copy.fallingNow,
+                          countdownTarget: null,
+                          heroText: copy.fallingHero,
+                          subBold: copy.expected,
+                          subRest: ' · next hour',
+                          boldFirst: true,
+                          rightText: '',
+                          segments,
+                          windowMinutes: ACTIVITY_WINDOW_MINUTES,
+                          midLabel: '+45 min',
+                          endLabel: '+90 min',
+                          flagText: null,
+                          flagPosition: null,
+                          precip,
+                        };
                     // The rain-start transition: the card is about rain on its way.
                     await sendLiveActivityUpdate(activityToken, contentState, env, {
                       event: 'update',
