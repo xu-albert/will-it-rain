@@ -44,6 +44,8 @@ struct LAStyle {
         LinearGradient(colors: [accent, accentDeep], startPoint: .leading, endPoint: .trailing)
     }
 
+    static let cutout = Color(red: 0x0B / 255, green: 0x15 / 255, blue: 0x24 / 255)
+
     static let rain = LAStyle(
         accent: Color(red: 0x54 / 255, green: 0xC3 / 255, blue: 0xF5 / 255),
         accentDeep: Color(red: 0x38 / 255, green: 0xAD / 255, blue: 0xE7 / 255),
@@ -85,7 +87,6 @@ struct PhaseBadgeView: View {
     let state: RainActivityAttributes.ContentState
     let size: CGFloat
 
-    private static let cutoutColor = Color(red: 0x0B / 255, green: 0x15 / 255, blue: 0x24 / 255)
     private var style: LAStyle { LAStyle.of(state) }
     private var isWintry: Bool { state.precip == .wintry }
 
@@ -107,7 +108,7 @@ struct PhaseBadgeView: View {
                     .fill(style.accent)
                 Image(systemName: isWintry ? "snowflake" : "drop.fill")
                     .font(.system(size: size * 0.54, weight: .semibold))
-                    .foregroundStyle(Self.cutoutColor)
+                    .foregroundStyle(LAStyle.cutout)
             }
             .frame(width: size, height: size)
 
@@ -126,8 +127,6 @@ struct PhaseBadgeView: View {
     }
 }
 
-/// Compact leading Dynamic Island view: phase badge with explicit VoiceOver
-/// phase status announcement.
 struct CompactLeadingPhaseView: View {
     let state: RainActivityAttributes.ContentState
 
@@ -145,7 +144,6 @@ struct MinimalPhaseView: View {
     let state: RainActivityAttributes.ContentState
     var isStale: Bool = false
 
-    private static let cutoutColor = Color(red: 0x0B / 255, green: 0x15 / 255, blue: 0x24 / 255)
     private var style: LAStyle { LAStyle.of(state) }
     private var isWintry: Bool { state.precip == .wintry }
 
@@ -195,10 +193,10 @@ struct MinimalPhaseView: View {
                 VStack(spacing: 1) {
                     Image(systemName: isWintry ? "snowflake" : "drop.fill")
                         .font(.system(size: 10, weight: .semibold))
-                        .foregroundStyle(Self.cutoutColor)
+                        .foregroundStyle(LAStyle.cutout)
                     Text(state.minimalPhaseLabel ?? "Stop")
                         .font(.system(size: 8.5, weight: .bold))
-                        .foregroundStyle(Self.cutoutColor)
+                        .foregroundStyle(LAStyle.cutout)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                 }
@@ -237,9 +235,8 @@ struct ExpandedLeadingView: View {
 }
 
 /// Full-width hero row in `DynamicIslandExpandedRegion(.bottom)` directly above
-/// `SlimTrackView`. Displays `Rain starts in` / `Rain stops in` + live countdown
-/// without a trailing "min", and preserves WIIR-11's `Updating` / `Soon` / `Ending`
-/// non-countdown fallbacks so expired or stale targets never show `0:00`.
+/// `SlimTrackView`. Stale or elapsed targets must render `fallbackText` rather
+/// than an auto-ticking timer so expired countdowns never freeze at `0:00`.
 struct ExpandedCountdownRow: View {
     let state: RainActivityAttributes.ContentState
     var isStale: Bool = false
@@ -269,7 +266,7 @@ struct ExpandedCountdownRow: View {
             .accessibilityAddTraits(.updatesFrequently)
         } else if isStale || state.countdownTarget != nil {
             HStack(alignment: .firstTextBaseline, spacing: 10) {
-                Text(state.countdownLeadPhrase)
+                Text(nonCountdownCopy.title)
                     .font(.system(size: 15.5, weight: .semibold))
                     .foregroundStyle(.white.opacity(0.72))
                     .lineLimit(1)
@@ -463,7 +460,6 @@ struct HeroCountdownText: View {
     let state: RainActivityAttributes.ContentState
     let fontSize: CGFloat
     var isStale: Bool = false
-    var fallbackText: String? = nil
 
     var body: some View {
         if !isStale, let target = state.countdownTarget, target > .now {
@@ -483,7 +479,7 @@ struct HeroCountdownText: View {
                     .foregroundStyle(.white.opacity(0.72))
             }
         } else {
-            Text(state.heroText ?? fallbackText ?? state.statusText)
+            Text(state.heroText ?? state.statusText)
                 .font(.system(size: fontSize * 0.84, weight: .heavy))
                 .foregroundStyle(.white)
         }
@@ -518,12 +514,16 @@ struct SlimTrackView: View {
                     // flag above the track
                     if let flag = state.flagText, let pos = state.flagPosition {
                         let label = showPhaseFlag ? state.phaseFlagText(for: flag) : flag
-                        let halfFlag: CGFloat = showPhaseFlag ? 28 : 12
+                        // 12-hour strings like "Starts 12:45 PM" are ~74 pt wide;
+                        // size the edge inset from label length so flags never clip.
+                        let halfFlag: CGFloat = showPhaseFlag
+                            ? max(38, CGFloat(label.count) * 3.1 + 4)
+                            : 12
                         Text(label)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(style.flag)
                             .fixedSize()
-                            .position(x: min(max(pos * w, halfFlag), w - halfFlag), y: 0)
+                            .position(x: min(max(pos * w, halfFlag), max(halfFlag, w - halfFlag)), y: 0)
                     }
                     // Rail and segments carry no y-offset on purpose. The ZStack
                     // centres them in this 16pt frame, i.e. on y=8 — the same

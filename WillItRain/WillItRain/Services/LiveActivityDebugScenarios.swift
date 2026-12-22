@@ -7,12 +7,13 @@ import Foundation
 ///
 ///   -liveActivityScenario A | B | C      rain     (docs/design/live-activity/v3-final.png)
 ///   -liveActivityScenario AS | BS | CS   wintry   (snow-mockup-v3.html, variant W1b)
-///   -liveActivityScenario BX             legacy payload with `precip` absent
+///   -liveActivityScenario S | E          steady rain / ended rain
+///   -liveActivityScenario BX             legacy payload with `precip` and `phase` absent
 ///
-/// BX exists because a missing `precip` is the one failure mode that produces no
-/// error: if the field were ever made non-optional, ActivityKit would fail to
-/// decode pushes from an older Worker and the card would freeze rather than
-/// degrade. BX must render exactly like B.
+/// BX exists because missing optional wire fields are the failure mode that produces
+/// no error: if either field were ever made non-optional, ActivityKit would fail to
+/// decode pushes from an older Worker and the card would freeze rather than degrade.
+/// BX must render identically to B.
 extension LiveActivityService {
     enum DebugScenario: String {
         case a = "A"

@@ -1556,7 +1556,7 @@ async function handleTestActivity(
   reqLog: RequestLogContext
 ): Promise<Response> {
   const body = await readJson<{
-    token?: unknown; precip?: unknown; phase?: unknown; event?: unknown; minutesUntil?: unknown;
+    token?: unknown; precip?: unknown; event?: unknown; minutesUntil?: unknown;
   }>(request);
   if (!body) {
     reqLog.code = 'bad_request';
@@ -1591,23 +1591,12 @@ async function handleTestActivity(
 
   // Absence is meaningful here (the legacy-payload case), so only an actual
   // 'wintry' or 'rain' sets the field; anything else leaves it out. When precip
-  // is omitted, phase is omitted too unless explicitly requested.
+  // is omitted, phase is omitted too so the payload mirrors an older Worker.
   const precip: Precip | undefined =
     body.precip === 'wintry' ? 'wintry' : body.precip === 'rain' ? 'rain' : undefined;
   const event = body.event === 'end' ? 'end' : 'update';
-  const validPhases: ReadonlySet<LiveActivityPhase> = new Set([
-    'starting',
-    'stopping',
-    'steady',
-    'intermittent',
-    'ended',
-  ]);
-  const explicitPhase =
-    typeof body.phase === 'string' && validPhases.has(body.phase as LiveActivityPhase)
-      ? (body.phase as LiveActivityPhase)
-      : undefined;
   const phase: LiveActivityPhase | undefined =
-    explicitPhase ?? (precip !== undefined ? (event === 'end' ? 'ended' : 'starting') : undefined);
+    precip !== undefined ? (event === 'end' ? 'ended' : 'starting') : undefined;
   const minutesUntil =
     typeof body.minutesUntil === 'number' && Number.isFinite(body.minutesUntil)
       ? Math.round(body.minutesUntil)
@@ -1620,21 +1609,38 @@ async function handleTestActivity(
   const contentState: Omit<LiveActivityContentState, 'precip' | 'phase'> & {
     precip?: Precip;
     phase?: LiveActivityPhase;
-  } = {
-    statusText: copy.incoming,
-    countdownTarget: encodeActivityDate(new Date(Date.now() + minutesUntil * 60000)),
-    heroText: null,
-    subBold: copy.expected,
-    subRest: ' · test push',
-    boldFirst: true,
-    rightText: 'Test',
-    segments: [{ start: 0.2, end: 0.6 }],
-    windowMinutes: ACTIVITY_WINDOW_MINUTES,
-    midLabel: '+45 min',
-    endLabel: '+90 min',
-    flagText: null,
-    flagPosition: null,
-  };
+  } =
+    event === 'end'
+      ? {
+          statusText: copy.ended,
+          countdownTarget: null,
+          heroText: 'Clear',
+          subBold: copy.hasStopped,
+          subRest: '',
+          boldFirst: true,
+          rightText: 'Test',
+          segments: [],
+          windowMinutes: ACTIVITY_WINDOW_MINUTES,
+          midLabel: '+45 min',
+          endLabel: '+90 min',
+          flagText: null,
+          flagPosition: null,
+        }
+      : {
+          statusText: copy.incoming,
+          countdownTarget: encodeActivityDate(new Date(Date.now() + minutesUntil * 60000)),
+          heroText: null,
+          subBold: copy.expected,
+          subRest: ' · test push',
+          boldFirst: true,
+          rightText: 'Test',
+          segments: [{ start: 0.2, end: 0.6 }],
+          windowMinutes: ACTIVITY_WINDOW_MINUTES,
+          midLabel: '+45 min',
+          endLabel: '+90 min',
+          flagText: null,
+          flagPosition: null,
+        };
   if (precip) contentState.precip = precip;
   if (phase) contentState.phase = phase;
 
@@ -1649,7 +1655,7 @@ async function handleTestActivity(
     // now rather than letting the next precipitating tick spend a push on a
     // token APNs will reject before discardDeadActivityToken reaps it.
     if (event === 'end') await clearActivityToken(body.token, env);
-    return json({ ok: true, event, precip: precip ?? null, minutesUntil });
+    return json({ ok: true, event, precip: precip ?? null, phase: phase ?? null, minutesUntil });
   } catch (err) {
     await discardDeadActivityToken(body.token, err, env);
     reqLog.code = 'apns_failed';

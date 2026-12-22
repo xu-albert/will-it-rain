@@ -1215,7 +1215,13 @@ describe('/test-activity', () => {
     );
 
     expect(result.status).toBe(200);
-    expect(await result.json()).toMatchObject({ ok: true, event: 'update', precip: 'wintry', minutesUntil: 30 });
+    expect(await result.json()).toMatchObject({
+      ok: true,
+      event: 'update',
+      precip: 'wintry',
+      phase: 'starting',
+      minutesUntil: 30,
+    });
     expect(captured.activityPushes).toHaveLength(1);
     expect(captured.activityPushes[0].activityToken).toBe(activityTokenFor(1));
     expect(captured.activityPushes[0].contentState).toMatchObject({
@@ -1238,7 +1244,7 @@ describe('/test-activity', () => {
     );
 
     expect(result.status).toBe(200);
-    expect(await result.json()).toMatchObject({ precip: null });
+    expect(await result.json()).toMatchObject({ precip: null, phase: null });
     expect(captured.activityPushes).toHaveLength(1);
     expect(captured.activityPushes[0].contentState).not.toHaveProperty('precip');
     expect(captured.activityPushes[0].contentState).not.toHaveProperty('phase');
@@ -1251,11 +1257,21 @@ describe('/test-activity', () => {
     await plantWithActivity(harness, 1, Date.now());
 
     const { result, captured } = await capturing(rainAt(20), () =>
-      worker.fetch(adminRequest('/test-activity', { token: fakeToken(1), event: 'end' }), harness.env)
+      worker.fetch(adminRequest('/test-activity', { token: fakeToken(1), precip: 'rain', event: 'end' }), harness.env)
     );
 
     expect(result.status).toBe(200);
+    expect(await result.json()).toMatchObject({ ok: true, event: 'end', precip: 'rain', phase: 'ended' });
     expect(captured.activityPushes[0].event).toBe('end');
+    expect(captured.activityPushes[0].contentState).toMatchObject({
+      statusText: 'Rain ended',
+      countdownTarget: null,
+      heroText: 'Clear',
+      subBold: 'Rain has stopped',
+      segments: [],
+      precip: 'rain',
+      phase: 'ended',
+    });
     expect(captured.activityPushes[0].aps).toHaveProperty('dismissal-date');
     // The token goes with the activity, as on the cron's end path; the device
     // record stays so ordinary alerts continue.

@@ -4,9 +4,10 @@ import Vision
 import XCTest
 @testable import WillItRain
 
-/// Exercises the stateless Dynamic Island compact and expanded countdown views
-/// across active, stale, already-expired, wintry, and long-countdown states in
-/// a real `UIHostingController`.
+/// Exercises the Dynamic Island Compact, Minimal, and Expanded views across
+/// approaching, active, wintry, legacy, non-countdown, stale, and expired
+/// states in real `UIHostingController` instances. Each surface is OCR'd
+/// independently so copy on one surface cannot mask regressions on another.
 @MainActor
 final class LiveActivityCountdownViewTests: XCTestCase {
 
@@ -42,7 +43,81 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         )
     }
 
-    private struct DynamicIslandTestHarness: View {
+    private struct CompactSurface: View {
+        let state: RainActivityAttributes.ContentState
+        let isStale: Bool
+
+        var body: some View {
+            let style = LAStyle.of(state)
+            HStack(spacing: 22) {
+                CompactLeadingPhaseView(state: state)
+                CompactCountdownView(state: state, isStale: isStale)
+            }
+            .padding(.horizontal, 14)
+            .frame(height: 37)
+            .background(Color.black, in: Capsule())
+            .overlay(Capsule().stroke(style.accent.opacity(0.45), lineWidth: 1))
+            // 2x scale keeps the exact 37 pt compact layout while giving Vision OCR
+            // enough pixel height to distinguish 12 pt digits and colons cleanly.
+            .scaleEffect(2.0)
+            .frame(width: 360, height: 140)
+            .background(Color(red: 0.12, green: 0.18, blue: 0.27))
+        }
+    }
+
+    private struct MinimalSurface: View {
+        let state: RainActivityAttributes.ContentState
+        let isStale: Bool
+
+        var body: some View {
+            MinimalPhaseView(state: state, isStale: isStale)
+                .frame(width: 37, height: 37)
+                .background(Color.black, in: Circle())
+                .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
+                // 2x scale keeps the exact 36.7 pt layout while giving Vision OCR
+                // enough pixel height to read the 8.5 pt Start / Stop / Now label.
+                .scaleEffect(2.0)
+                .frame(width: 120, height: 120)
+                .background(Color(red: 0.12, green: 0.18, blue: 0.27))
+        }
+    }
+
+    private struct ExpandedSurface: View {
+        let state: RainActivityAttributes.ContentState
+        let isStale: Bool
+
+        var body: some View {
+            let style = LAStyle.of(state)
+            VStack(spacing: 12) {
+                HStack {
+                    ExpandedLeadingView(state: state)
+                    Spacer(minLength: 16)
+                    if !state.rightText.isEmpty {
+                        Text(state.rightText)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                    }
+                }
+                ExpandedCountdownRow(
+                    state: state,
+                    isStale: isStale,
+                    fallbackText: "Updating"
+                )
+                SlimTrackView(state: state, showPhaseFlag: true)
+            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .frame(width: 356)
+            .background(Color.black, in: RoundedRectangle(cornerRadius: 28))
+            .overlay(RoundedRectangle(cornerRadius: 28).stroke(style.accent.opacity(0.35), lineWidth: 1))
+            .padding(16)
+            .frame(width: 400, height: 190)
+            .background(Color(red: 0.12, green: 0.18, blue: 0.27))
+        }
+    }
+
+    private struct CompositeEvidenceHarness: View {
         let state: RainActivityAttributes.ContentState
         let isStale: Bool
 
@@ -50,7 +125,6 @@ final class LiveActivityCountdownViewTests: XCTestCase {
             let style = LAStyle.of(state)
             VStack(spacing: 16) {
                 HStack(spacing: 24) {
-                    // Compact pill (leading + camera gap + trailing)
                     HStack(spacing: 22) {
                         CompactLeadingPhaseView(state: state)
                         CompactCountdownView(state: state, isStale: isStale)
@@ -60,14 +134,12 @@ final class LiveActivityCountdownViewTests: XCTestCase {
                     .background(Color.black, in: Capsule())
                     .overlay(Capsule().stroke(style.accent.opacity(0.45), lineWidth: 1))
 
-                    // Minimal circle (36.7 pt)
                     MinimalPhaseView(state: state, isStale: isStale)
                         .frame(width: 37, height: 37)
                         .background(Color.black, in: Circle())
                         .overlay(Circle().stroke(Color.white.opacity(0.25), lineWidth: 1))
                 }
 
-                // Expanded card
                 VStack(spacing: 12) {
                     HStack {
                         ExpandedLeadingView(state: state)
@@ -98,14 +170,14 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         }
     }
 
-    private func mount<V: View>(_ view: V) -> (UIWindow, UIHostingController<V>) {
+    private func mount<V: View>(_ view: V, size: CGSize) -> (UIWindow, UIHostingController<V>) {
         let controller = UIHostingController(rootView: view)
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             window = UIWindow(windowScene: scene)
-            window.frame = CGRect(x: 0, y: 0, width: 400, height: 280)
+            window.frame = CGRect(origin: .zero, size: size)
         } else {
-            window = UIWindow(frame: CGRect(x: 0, y: 0, width: 400, height: 280))
+            window = UIWindow(frame: CGRect(origin: .zero, size: size))
         }
         window.rootViewController = controller
         window.makeKeyAndVisible()
@@ -142,83 +214,96 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         try? data.write(to: url)
     }
 
-    func testActiveCountdownRendersLiveTimer() async throws {
-        let target = Date().addingTimeInterval(12 * 60 + 30)
-        let state = makeState(statusText: "Rain incoming", countdownTarget: target)
-        let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: false))
+    private func ocr<V: View>(_ view: V, size: CGSize, delayMs: Int = 200) async throws -> [String] {
+        let (window, controller) = mount(view, size: size)
         defer { window.isHidden = true }
-
-        try await Task.sleep(for: .milliseconds(250))
-        let image = snapshot(controller.view)
-        maybeSaveEvidence(image, name: "after-di-active.png")
-        let text = try recognizeText(in: image)
-
-        XCTAssertTrue(
-            text.contains { $0.contains("12:") },
-            "Expected active MM:SS countdown, got: \(text)"
-        )
-        XCTAssertFalse(text.contains { $0.contains("0:00") }, "Active countdown must not show 0:00, got: \(text)")
+        try await Task.sleep(for: .milliseconds(delayMs))
+        return try recognizeText(in: snapshot(controller.view))
     }
 
-    func testStaleActivityHidesCountdownAndAvoidsStatusDuplication() async throws {
-        let target = Date().addingTimeInterval(15 * 60)
-        let state = makeState(statusText: "Raining now", countdownTarget: target)
-        let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: true))
+    private func saveCompositeEvidence(state: RainActivityAttributes.ContentState, isStale: Bool, name: String) async throws {
+        guard let dir = ProcessInfo.processInfo.environment["WIIR_EVIDENCE_DIR"], !dir.isEmpty else { return }
+        let (window, controller) = mount(CompositeEvidenceHarness(state: state, isStale: isStale), size: CGSize(width: 400, height: 280))
         defer { window.isHidden = true }
-
         try await Task.sleep(for: .milliseconds(200))
-        let staleImage = snapshot(controller.view)
-        maybeSaveEvidence(staleImage, name: "after-di-stale.png")
-        let staleText = try recognizeText(in: staleImage)
+        maybeSaveEvidence(snapshot(controller.view), name: name)
+    }
 
+    func testActiveCountdownRendersLiveTimer() async throws {
+        let target = Date().addingTimeInterval(12 * 60 + 30)
+        let state = makeState(statusText: "Rain incoming", countdownTarget: target, phase: .starting)
+        let compact = try await ocr(CompactSurface(state: state, isStale: false), size: CGSize(width: 360, height: 140), delayMs: 250)
+        let expanded = try await ocr(ExpandedSurface(state: state, isStale: false), size: CGSize(width: 400, height: 190), delayMs: 250)
+        try await saveCompositeEvidence(state: state, isStale: false, name: "after-di-active.png")
+
+        XCTAssertTrue(compact.contains { $0.contains("12:") }, "Compact should render MM:SS countdown, got: \(compact)")
+        XCTAssertTrue(expanded.contains { $0.contains("12:") }, "Expanded should render MM:SS countdown, got: \(expanded)")
+        XCTAssertFalse(compact.contains { $0.contains("0:00") }, "Compact must not show 0:00, got: \(compact)")
+        XCTAssertFalse(expanded.contains { $0.contains("0:00") }, "Expanded must not show 0:00, got: \(expanded)")
         XCTAssertFalse(
-            staleText.contains { $0.contains(":") },
-            "Stale Live Activity should hide the timer, got: \(staleText)"
+            expanded.contains { $0.trimmingCharacters(in: .whitespaces).lowercased() == "min" },
+            "Expanded hero countdown must omit trailing min unit, got: \(expanded)"
         )
-        XCTAssertTrue(
-            staleText.contains { $0.localizedCaseInsensitiveContains("Updating") },
-            "Stale expanded view should show Updating fallback, got: \(staleText)"
+    }
+
+    func testStaleActivityHidesCountdownAndAvoidsDanglingPhraseOrDuplication() async throws {
+        let target = Date().addingTimeInterval(15 * 60)
+        let stopState = makeState(statusText: "Raining now", countdownTarget: target, phase: .stopping)
+        let compact = try await ocr(CompactSurface(state: stopState, isStale: true), size: CGSize(width: 360, height: 140))
+        let expanded = try await ocr(ExpandedSurface(state: stopState, isStale: true), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: stopState, isStale: true, name: "after-di-stale.png")
+
+        XCTAssertFalse(compact.contains { $0.contains(":") }, "Stale Compact must hide timer, got: \(compact)")
+        XCTAssertFalse(expanded.contains { $0.contains(":") }, "Stale Expanded must hide timer, got: \(expanded)")
+        XCTAssertTrue(expanded.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Stale Expanded should show Updating, got: \(expanded)")
+        XCTAssertTrue(expanded.contains { $0.contains("Rain stops") }, "Stale Expanded should show Rain stops (no dangling 'in'), got: \(expanded)")
+        XCTAssertFalse(expanded.contains { $0.contains("Rain stops in") }, "Stale Expanded must not show dangling 'Rain stops in', got: \(expanded)")
+        let statusCount = expanded.filter { $0.localizedCaseInsensitiveContains("Raining now") }.count
+        XCTAssertEqual(statusCount, 1, "Stale Expanded must not duplicate Raining now, got: \(expanded)")
+
+        // Stale steady rain must also avoid duplicating Raining now between leading and bottom hero.
+        let steadyStale = makeState(
+            statusText: "Raining now",
+            countdownTarget: nil,
+            heroText: "Raining",
+            subBold: "no break in the next hour",
+            precip: .rain,
+            phase: .steady
         )
-        let statusCount = staleText.filter { $0.localizedCaseInsensitiveContains("Raining now") }.count
-        XCTAssertEqual(statusCount, 1, "Expanded view must not duplicate statusText, got: \(staleText)")
+        let steadyExpanded = try await ocr(ExpandedSurface(state: steadyStale, isStale: true), size: CGSize(width: 400, height: 190))
+        XCTAssertEqual(
+            steadyExpanded.filter { $0.localizedCaseInsensitiveContains("Raining now") }.count,
+            1,
+            "Stale steady Expanded must not duplicate Raining now, got: \(steadyExpanded)"
+        )
+        XCTAssertTrue(steadyExpanded.contains { $0.contains("Steady rain") }, "Stale steady Expanded should show Steady rain, got: \(steadyExpanded)")
     }
 
     func testAlreadyExpiredTargetRendersNonDuplicatingFallbackWithoutZero() async throws {
         let target = Date().addingTimeInterval(-10)
-        let state = makeState(statusText: "Rain incoming", countdownTarget: target)
-        let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: false))
-        defer { window.isHidden = true }
+        let state = makeState(statusText: "Rain incoming", countdownTarget: target, phase: .starting)
+        let compact = try await ocr(CompactSurface(state: state, isStale: false), size: CGSize(width: 360, height: 140))
+        let expanded = try await ocr(ExpandedSurface(state: state, isStale: false), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: state, isStale: false, name: "after-di-expired-render.png")
 
-        try await Task.sleep(for: .milliseconds(200))
-        let expiredImage = snapshot(controller.view)
-        maybeSaveEvidence(expiredImage, name: "after-di-expired-render.png")
-        let expiredText = try recognizeText(in: expiredImage)
-
-        XCTAssertFalse(expiredText.contains { $0.contains("0:00") }, "Expired target must not show 0:00, got: \(expiredText)")
-        XCTAssertTrue(
-            expiredText.contains { $0.localizedCaseInsensitiveContains("Updating") },
-            "Expired expanded view should show Updating fallback, got: \(expiredText)"
-        )
-        let dryNowCount = expiredText.filter { $0.localizedCaseInsensitiveContains("Dry now") }.count
-        XCTAssertEqual(dryNowCount, 1, "Expanded view must not duplicate leading status, got: \(expiredText)")
+        XCTAssertFalse(compact.contains { $0.contains("0:00") || $0.contains(":") }, "Expired Compact must hide timer, got: \(compact)")
+        XCTAssertFalse(expanded.contains { $0.contains("0:00") }, "Expired Expanded must not show 0:00, got: \(expanded)")
+        XCTAssertTrue(expanded.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Expired Expanded should show Updating, got: \(expanded)")
+        XCTAssertFalse(expanded.contains { $0.contains("Rain starts in") }, "Expired Expanded must not show dangling 'Rain starts in', got: \(expanded)")
+        XCTAssertEqual(expanded.filter { $0.localizedCaseInsensitiveContains("Dry now") }.count, 1, "Expanded must not duplicate leading status, got: \(expanded)")
     }
 
     func testWintryStaleActivityHidesCountdown() async throws {
         let target = Date().addingTimeInterval(10 * 60)
         let state = makeState(statusText: "Snow incoming", countdownTarget: target, precip: .wintry)
-        let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: true))
-        defer { window.isHidden = true }
+        let compact = try await ocr(CompactSurface(state: state, isStale: true), size: CGSize(width: 360, height: 140))
+        let expanded = try await ocr(ExpandedSurface(state: state, isStale: true), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: state, isStale: true, name: "after-di-wintry-stale.png")
 
-        try await Task.sleep(for: .milliseconds(200))
-        let wintryImage = snapshot(controller.view)
-        maybeSaveEvidence(wintryImage, name: "after-di-wintry-stale.png")
-        let text = try recognizeText(in: wintryImage)
-
-        XCTAssertFalse(text.contains { $0.contains(":") }, "Wintry stale activity should hide the timer, got: \(text)")
-        XCTAssertTrue(
-            text.contains { $0.localizedCaseInsensitiveContains("Updating") },
-            "Wintry stale expanded view should show Updating fallback, got: \(text)"
-        )
+        XCTAssertFalse(compact.contains { $0.contains(":") }, "Wintry stale Compact must hide timer, got: \(compact)")
+        XCTAssertFalse(expanded.contains { $0.contains(":") }, "Wintry stale Expanded must hide timer, got: \(expanded)")
+        XCTAssertTrue(expanded.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Wintry stale Expanded should show Updating, got: \(expanded)")
+        XCTAssertTrue(expanded.contains { $0.contains("Dry now") }, "Snow incoming with nil phase must resolve to starting/Dry now, got: \(expanded)")
     }
 
     func testValidLongCountdownsStillRenderAccurately() async throws {
@@ -227,25 +312,25 @@ final class LiveActivityCountdownViewTests: XCTestCase {
             (75, "75:", "after-di-75m-countdown.png"),
         ] {
             let target = Date().addingTimeInterval(TimeInterval(minutes * 60 + 10))
-            let state = makeState(statusText: "Raining now", countdownTarget: target)
-            let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: false))
-            defer { window.isHidden = true }
-
-            try await Task.sleep(for: .milliseconds(250))
-            let image = snapshot(controller.view)
-            maybeSaveEvidence(image, name: filename)
-            let text = try recognizeText(in: image)
+            let state = makeState(statusText: "Raining now", countdownTarget: target, phase: .stopping)
+            let compact = try await ocr(CompactSurface(state: state, isStale: false), size: CGSize(width: 360, height: 140), delayMs: 250)
+            let expanded = try await ocr(ExpandedSurface(state: state, isStale: false), size: CGSize(width: 400, height: 190), delayMs: 250)
+            try await saveCompositeEvidence(state: state, isStale: false, name: filename)
 
             let fallbackPrefix = "\(minutes - 1):"
             XCTAssertTrue(
-                text.contains { $0.contains(expectedPrefix) || $0.contains(fallbackPrefix) },
-                "Valid \(minutes)m10s countdown must still render MM:SS, got: \(text)"
+                compact.contains { $0.contains(expectedPrefix) || $0.contains(fallbackPrefix) },
+                "Compact \(minutes)m10s countdown must render MM:SS, got: \(compact)"
             )
-            XCTAssertFalse(text.contains { $0.contains("0:00") }, "Long countdown must not show 0:00, got: \(text)")
+            XCTAssertTrue(
+                expanded.contains { $0.contains(expectedPrefix) || $0.contains(fallbackPrefix) },
+                "Expanded \(minutes)m10s countdown must render MM:SS, got: \(expanded)"
+            )
+            XCTAssertFalse(compact.contains { $0.contains("0:00") } || expanded.contains { $0.contains("0:00") })
         }
     }
 
-    func testApproachingAndStoppingStatesClearlyDistinguishStartsFromStops() async throws {
+    func testApproachingAndStoppingStatesIndependentlyDistinguishStartsFromStops() async throws {
         let startState = makeState(
             statusText: "Rain incoming",
             countdownTarget: Date().addingTimeInterval(9 * 60 + 40),
@@ -255,17 +340,18 @@ final class LiveActivityCountdownViewTests: XCTestCase {
             precip: .rain,
             phase: .starting
         )
-        let (startWin, startVC) = mount(DynamicIslandTestHarness(state: startState, isStale: false))
-        defer { startWin.isHidden = true }
-        try await Task.sleep(for: .milliseconds(250))
-        let startImg = snapshot(startVC.view)
-        maybeSaveEvidence(startImg, name: "after-stateA-rain.png")
-        let startText = try recognizeText(in: startImg)
-        XCTAssertTrue(startText.contains { $0.contains("Starts") }, "Compact should show Starts, got: \(startText)")
-        XCTAssertTrue(startText.contains { $0.contains("Dry now") }, "Expanded leading should show Dry now, got: \(startText)")
-        XCTAssertTrue(startText.contains { $0.contains("Rain starts in") }, "Expanded hero should show Rain starts in, got: \(startText)")
-        XCTAssertTrue(startText.contains { $0.contains("Starts 4:33") }, "Track flag should show Starts 4:33, got: \(startText)")
-        XCTAssertFalse(startText.contains { $0.contains("Rain stops in") }, "Approaching state must not say stops in, got: \(startText)")
+        let startCompact = try await ocr(CompactSurface(state: startState, isStale: false), size: CGSize(width: 360, height: 140), delayMs: 250)
+        let startMinimal = try await ocr(MinimalSurface(state: startState, isStale: false), size: CGSize(width: 120, height: 120))
+        let startExpanded = try await ocr(ExpandedSurface(state: startState, isStale: false), size: CGSize(width: 400, height: 190), delayMs: 250)
+        try await saveCompositeEvidence(state: startState, isStale: false, name: "after-stateA-rain.png")
+
+        XCTAssertTrue(startCompact.contains { $0.contains("Starts") }, "Compact alone must show Starts, got: \(startCompact)")
+        XCTAssertTrue(startCompact.contains { $0.contains("9:") }, "Compact alone must show countdown, got: \(startCompact)")
+        XCTAssertTrue(startMinimal.contains { $0.contains("Start") }, "Minimal alone must show Start, got: \(startMinimal)")
+        XCTAssertTrue(startExpanded.contains { $0.contains("Dry now") }, "Expanded leading must show Dry now, got: \(startExpanded)")
+        XCTAssertTrue(startExpanded.contains { $0.contains("Rain starts in") }, "Expanded hero must show Rain starts in, got: \(startExpanded)")
+        XCTAssertTrue(startExpanded.contains { $0.contains("Starts 4:33") }, "Track flag must show Starts 4:33, got: \(startExpanded)")
+        XCTAssertFalse(startExpanded.contains { $0.contains("Rain stops in") })
 
         let stopState = makeState(
             statusText: "Raining now",
@@ -279,37 +365,58 @@ final class LiveActivityCountdownViewTests: XCTestCase {
             precip: .rain,
             phase: .stopping
         )
-        let (stopWin, stopVC) = mount(DynamicIslandTestHarness(state: stopState, isStale: false))
-        defer { stopWin.isHidden = true }
-        try await Task.sleep(for: .milliseconds(250))
-        let stopImg = snapshot(stopVC.view)
-        maybeSaveEvidence(stopImg, name: "after-stateB-rain.png")
-        let stopText = try recognizeText(in: stopImg)
-        XCTAssertTrue(stopText.contains { $0.contains("Stops") }, "Compact should show Stops, got: \(stopText)")
-        XCTAssertTrue(stopText.contains { $0.contains("Raining now") }, "Expanded leading should show Raining now, got: \(stopText)")
-        XCTAssertTrue(stopText.contains { $0.contains("Rain stops in") }, "Expanded hero should show Rain stops in, got: \(stopText)")
-        XCTAssertTrue(stopText.contains { $0.contains("Stops 4:33") }, "Track flag should show Stops 4:33, got: \(stopText)")
-        XCTAssertFalse(stopText.contains { $0.contains("Rain starts in") }, "Active state must not say starts in, got: \(stopText)")
+        let stopCompact = try await ocr(CompactSurface(state: stopState, isStale: false), size: CGSize(width: 360, height: 140), delayMs: 250)
+        let stopMinimal = try await ocr(MinimalSurface(state: stopState, isStale: false), size: CGSize(width: 120, height: 120))
+        let stopExpanded = try await ocr(ExpandedSurface(state: stopState, isStale: false), size: CGSize(width: 400, height: 190), delayMs: 250)
+        try await saveCompositeEvidence(state: stopState, isStale: false, name: "after-stateB-rain.png")
+
+        XCTAssertTrue(stopCompact.contains { $0.contains("Stops") }, "Compact alone must show Stops, got: \(stopCompact)")
+        XCTAssertTrue(stopCompact.contains { $0.contains("37:") }, "Compact alone must show countdown, got: \(stopCompact)")
+        XCTAssertTrue(stopMinimal.contains { $0.contains("Stop") }, "Minimal alone must show Stop, got: \(stopMinimal)")
+        XCTAssertTrue(stopExpanded.contains { $0.contains("Raining now") }, "Expanded leading must show Raining now, got: \(stopExpanded)")
+        XCTAssertTrue(stopExpanded.contains { $0.contains("Rain stops in") }, "Expanded hero must show Rain stops in, got: \(stopExpanded)")
+        XCTAssertTrue(stopExpanded.contains { $0.contains("Stops 4:33") }, "Track flag must show Stops 4:33, got: \(stopExpanded)")
+        XCTAssertFalse(stopExpanded.contains { $0.contains("Rain starts in") })
     }
 
-    func testWintryAndLegacyPayloadsRenderExplicitDirectionLabels() async throws {
+    func testWintryStartingStoppingAndLegacyPayloadsRenderExplicitDirectionLabels() async throws {
         let snowStart = makeState(
             statusText: "Snow incoming",
             countdownTarget: Date().addingTimeInterval(11 * 60 + 30),
             rightText: "Chicago",
-            flagText: "5:10",
-            flagPosition: 0.25,
+            flagText: "12:45 PM",
+            flagPosition: 0.05,
             precip: .wintry,
             phase: .starting
         )
-        let (snowWin, snowVC) = mount(DynamicIslandTestHarness(state: snowStart, isStale: false))
-        defer { snowWin.isHidden = true }
-        try await Task.sleep(for: .milliseconds(250))
-        let snowImg = snapshot(snowVC.view)
-        maybeSaveEvidence(snowImg, name: "after-stateAS-snow.png")
-        let snowText = try recognizeText(in: snowImg)
-        XCTAssertTrue(snowText.contains { $0.contains("Snow starts in") }, "Wintry starting should show Snow starts in, got: \(snowText)")
-        XCTAssertTrue(snowText.contains { $0.contains("Starts") }, "Wintry compact should show Starts, got: \(snowText)")
+        let snowStartCompact = try await ocr(CompactSurface(state: snowStart, isStale: false), size: CGSize(width: 360, height: 140), delayMs: 250)
+        let snowStartExpanded = try await ocr(ExpandedSurface(state: snowStart, isStale: false), size: CGSize(width: 400, height: 190), delayMs: 250)
+        try await saveCompositeEvidence(state: snowStart, isStale: false, name: "after-stateAS-snow.png")
+
+        XCTAssertTrue(snowStartCompact.contains { $0.contains("Starts") }, "Wintry Compact must show Starts, got: \(snowStartCompact)")
+        XCTAssertTrue(snowStartExpanded.contains { $0.contains("Snow starts in") }, "Wintry Expanded must show Snow starts in, got: \(snowStartExpanded)")
+        XCTAssertTrue(snowStartExpanded.contains { $0.contains("Starts 12:45 PM") }, "12-hour edge flag must render unclipped, got: \(snowStartExpanded)")
+
+        let wintryStop = makeState(
+            statusText: "Wintry mix now",
+            countdownTarget: Date().addingTimeInterval(22 * 60 + 10),
+            subBold: "stops around 5:10",
+            subRest: "Wintry mix · ",
+            boldFirst: false,
+            rightText: "Moderate",
+            flagText: "5:10",
+            flagPosition: 0.45,
+            precip: .wintry,
+            phase: .stopping
+        )
+        let wintryStopCompact = try await ocr(CompactSurface(state: wintryStop, isStale: false), size: CGSize(width: 360, height: 140), delayMs: 250)
+        let wintryStopMinimal = try await ocr(MinimalSurface(state: wintryStop, isStale: false), size: CGSize(width: 120, height: 120))
+        let wintryStopExpanded = try await ocr(ExpandedSurface(state: wintryStop, isStale: false), size: CGSize(width: 400, height: 190), delayMs: 250)
+        try await saveCompositeEvidence(state: wintryStop, isStale: false, name: "after-stateBS-wintry.png")
+
+        XCTAssertTrue(wintryStopCompact.contains { $0.contains("Stops") }, "Wintry stopping Compact must show Stops, got: \(wintryStopCompact)")
+        XCTAssertTrue(wintryStopMinimal.contains { $0.contains("Stop") }, "Wintry stopping Minimal must show Stop, got: \(wintryStopMinimal)")
+        XCTAssertTrue(wintryStopExpanded.contains { $0.contains("Wintry mix stops in") }, "Wintry stopping Expanded must show Wintry mix stops in, got: \(wintryStopExpanded)")
 
         let legacyStop = makeState(
             statusText: "Raining now",
@@ -323,56 +430,57 @@ final class LiveActivityCountdownViewTests: XCTestCase {
             precip: nil,
             phase: nil
         )
-        let (legacyWin, legacyVC) = mount(DynamicIslandTestHarness(state: legacyStop, isStale: false))
-        defer { legacyWin.isHidden = true }
-        try await Task.sleep(for: .milliseconds(250))
-        let legacyImg = snapshot(legacyVC.view)
-        maybeSaveEvidence(legacyImg, name: "after-stateBX-legacy.png")
-        let legacyText = try recognizeText(in: legacyImg)
-        XCTAssertTrue(legacyText.contains { $0.contains("Stops") }, "Legacy BX should infer Stops, got: \(legacyText)")
-        XCTAssertTrue(legacyText.contains { $0.contains("Rain stops in") }, "Legacy BX should infer Rain stops in, got: \(legacyText)")
+        let legacyCompact = try await ocr(CompactSurface(state: legacyStop, isStale: false), size: CGSize(width: 360, height: 140), delayMs: 250)
+        let legacyExpanded = try await ocr(ExpandedSurface(state: legacyStop, isStale: false), size: CGSize(width: 400, height: 190), delayMs: 250)
+        try await saveCompositeEvidence(state: legacyStop, isStale: false, name: "after-stateBX-legacy.png")
+
+        XCTAssertTrue(legacyCompact.contains { $0.contains("Stops") }, "Legacy BX Compact must infer Stops, got: \(legacyCompact)")
+        XCTAssertTrue(legacyExpanded.contains { $0.contains("Rain stops in") }, "Legacy BX Expanded must infer Rain stops in, got: \(legacyExpanded)")
     }
 
-    func testSubTwoMinuteSoonAndEndingAndNonCountdownStatesPreserveFallbacks() async throws {
-        let soonState = makeState(
-            statusText: "Rain incoming",
-            countdownTarget: nil,
-            heroText: "Soon",
-            rightText: "San Francisco",
-            flagText: nil,
-            flagPosition: nil,
-            precip: .rain,
-            phase: .starting
-        )
-        let (soonWin, soonVC) = mount(DynamicIslandTestHarness(state: soonState, isStale: false))
-        defer { soonWin.isHidden = true }
-        try await Task.sleep(for: .milliseconds(200))
-        let soonImg = snapshot(soonVC.view)
-        maybeSaveEvidence(soonImg, name: "after-soon.png")
-        let soonText = try recognizeText(in: soonImg)
-        XCTAssertTrue(soonText.contains { $0.contains("Soon") }, "Sub-2m approaching should show Soon, got: \(soonText)")
-        XCTAssertFalse(soonText.contains { $0.contains("0:00") }, "Soon state must not show 0:00, got: \(soonText)")
+    func testSubTwoMinuteSoonEndingAndNonCountdownStatesRenderOnEverySurface() async throws {
+        // Sub-2-minute Soon
+        let soonState = makeState(statusText: "Rain incoming", countdownTarget: nil, heroText: "Soon", precip: .rain, phase: .starting)
+        let soonCompact = try await ocr(CompactSurface(state: soonState, isStale: false), size: CGSize(width: 360, height: 140))
+        let soonExpanded = try await ocr(ExpandedSurface(state: soonState, isStale: false), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: soonState, isStale: false, name: "after-soon.png")
+        XCTAssertTrue(soonCompact.contains { $0.contains("Soon") }, "Compact should show Soon, got: \(soonCompact)")
+        XCTAssertTrue(soonExpanded.contains { $0.contains("Soon") } && soonExpanded.contains { $0.contains("Rain starts") }, "Expanded should show Rain starts + Soon, got: \(soonExpanded)")
+        XCTAssertFalse(soonCompact.contains { $0.contains("0:00") } || soonExpanded.contains { $0.contains("0:00") })
 
-        let endingState = makeState(
-            statusText: "Raining now",
-            countdownTarget: nil,
-            heroText: "Ending",
-            subBold: "stops in under 2 min",
-            subRest: "Raining · ",
-            boldFirst: false,
-            rightText: "Light",
-            flagText: nil,
-            flagPosition: nil,
-            precip: .rain,
-            phase: .stopping
-        )
-        let (endWin, endVC) = mount(DynamicIslandTestHarness(state: endingState, isStale: false))
-        defer { endWin.isHidden = true }
-        try await Task.sleep(for: .milliseconds(200))
-        let endImg = snapshot(endVC.view)
-        maybeSaveEvidence(endImg, name: "after-ending.png")
-        let endText = try recognizeText(in: endImg)
-        XCTAssertTrue(endText.contains { $0.contains("Ending") }, "Sub-2m stopping should show Ending, got: \(endText)")
-        XCTAssertFalse(endText.contains { $0.contains("0:00") }, "Ending state must not show 0:00, got: \(endText)")
+        // Sub-2-minute Ending
+        let endingState = makeState(statusText: "Raining now", countdownTarget: nil, heroText: "Ending", subBold: "stops in under 2 min", subRest: "Raining · ", boldFirst: false, rightText: "Light", precip: .rain, phase: .stopping)
+        let endingCompact = try await ocr(CompactSurface(state: endingState, isStale: false), size: CGSize(width: 360, height: 140))
+        let endingExpanded = try await ocr(ExpandedSurface(state: endingState, isStale: false), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: endingState, isStale: false, name: "after-ending.png")
+        XCTAssertTrue(endingCompact.contains { $0.contains("Ending") }, "Compact should show Ending, got: \(endingCompact)")
+        XCTAssertTrue(endingExpanded.contains { $0.contains("Ending") } && endingExpanded.contains { $0.contains("Rain stops") }, "Expanded should show Rain stops + Ending, got: \(endingExpanded)")
+        XCTAssertFalse(endingCompact.contains { $0.contains("0:00") } || endingExpanded.contains { $0.contains("0:00") })
+
+        // Steady rain
+        let steadyState = makeState(statusText: "Raining now", countdownTarget: nil, heroText: "Raining", subBold: "no break in the next hour", subRest: "Raining · ", boldFirst: false, rightText: "Moderate", precip: .rain, phase: .steady)
+        let steadyCompact = try await ocr(CompactSurface(state: steadyState, isStale: false), size: CGSize(width: 360, height: 140))
+        let steadyMinimal = try await ocr(MinimalSurface(state: steadyState, isStale: false), size: CGSize(width: 120, height: 120))
+        let steadyExpanded = try await ocr(ExpandedSurface(state: steadyState, isStale: false), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: steadyState, isStale: false, name: "after-steady.png")
+        XCTAssertTrue(steadyCompact.contains { $0.contains("Now") }, "Steady Compact should show Now, got: \(steadyCompact)")
+        XCTAssertTrue(steadyMinimal.contains { $0.contains("Now") }, "Steady Minimal should show Now, got: \(steadyMinimal)")
+        XCTAssertTrue(steadyExpanded.contains { $0.contains("Steady rain") }, "Steady Expanded should show Steady rain, got: \(steadyExpanded)")
+
+        // Intermittent
+        let intermittentState = makeState(statusText: "On & off", countdownTarget: nil, heroText: "Showers", subBold: "next burst in 8 min", subRest: "On & off · ", boldFirst: false, rightText: "until 6 PM", precip: .rain, phase: .intermittent)
+        let interCompact = try await ocr(CompactSurface(state: intermittentState, isStale: false), size: CGSize(width: 360, height: 140))
+        let interExpanded = try await ocr(ExpandedSurface(state: intermittentState, isStale: false), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: intermittentState, isStale: false, name: "after-intermittent.png")
+        XCTAssertTrue(interCompact.contains { $0.contains("On/off") }, "Intermittent Compact should show On/off, got: \(interCompact)")
+        XCTAssertTrue(interExpanded.contains { $0.contains("Showers") }, "Intermittent Expanded should show Showers, got: \(interExpanded)")
+
+        // Ended
+        let endedState = makeState(statusText: "Rain ended", countdownTarget: nil, heroText: "Clear", subBold: "Rain has stopped", subRest: "", boldFirst: true, rightText: "", precip: .rain, phase: .ended)
+        let endedCompact = try await ocr(CompactSurface(state: endedState, isStale: false), size: CGSize(width: 360, height: 140))
+        let endedExpanded = try await ocr(ExpandedSurface(state: endedState, isStale: false), size: CGSize(width: 400, height: 190))
+        try await saveCompositeEvidence(state: endedState, isStale: false, name: "after-ended.png")
+        XCTAssertTrue(endedCompact.contains { $0.contains("Clear") }, "Ended Compact should show Clear, got: \(endedCompact)")
+        XCTAssertTrue(endedExpanded.contains { $0.contains("Clear now") }, "Ended Expanded should show Clear now, got: \(endedExpanded)")
     }
 }
