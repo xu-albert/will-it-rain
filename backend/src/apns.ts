@@ -1,4 +1,4 @@
-import { Env, LiveActivityContentState, Precip } from './types';
+import { Env, LiveActivityContentState, LiveActivityPhase, Precip } from './types';
 import { formatError, isTimeoutError, logError } from './logger';
 
 // Generate JWT for APNs authentication (same key as WeatherKit but different use)
@@ -229,14 +229,16 @@ export interface LiveActivityPushOptions {
   priority: LiveActivityPriority;
 }
 
-// `precip` is optional in this signature only so the test endpoint can send a
-// payload without it, standing in for a pre-1.1.2 Worker. The invariant that
-// production always sends it is enforced where the cron's content states are
-// declared — each is annotated `LiveActivityContentState`, where the field is
-// required. A transport function is the wrong place to hold that guarantee.
+// `precip` and `phase` are optional in this signature only so the test endpoint
+// can send a legacy payload without them. The invariant that production always
+// sends both is enforced where the cron's content states are declared — each is
+// annotated `LiveActivityContentState`, where both fields are required.
 export async function sendLiveActivityUpdate(
   activityToken: string,
-  contentState: Omit<LiveActivityContentState, 'precip'> & { precip?: Precip },
+  contentState: Omit<LiveActivityContentState, 'precip' | 'phase'> & {
+    precip?: Precip;
+    phase?: LiveActivityPhase;
+  },
   env: Env,
   { event, priority }: LiveActivityPushOptions
 ): Promise<void> {

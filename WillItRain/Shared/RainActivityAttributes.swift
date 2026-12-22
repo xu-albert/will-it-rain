@@ -15,6 +15,17 @@ nonisolated struct RainActivityAttributes: ActivityAttributes {
         case wintry
     }
 
+    /// Which precipitation transition the Live Activity represents. Optional on
+    /// `ContentState` so pushes from a Worker that predates this field still
+    /// decode cleanly via `resolvedPhase`.
+    nonisolated enum Phase: String, Codable, Hashable {
+        case starting
+        case stopping
+        case steady
+        case intermittent
+        case ended
+    }
+
     nonisolated struct ContentState: Codable, Hashable {
         nonisolated struct Segment: Codable, Hashable {
             /// Normalized 0…1 positions across the track window.
@@ -50,6 +61,141 @@ nonisolated struct RainActivityAttributes: ActivityAttributes {
         /// Worker that predates this field — the activity would freeze with no
         /// error rather than degrade. `nil` renders as rain, i.e. old behaviour.
         var precip: Precip?
+        /// Transition direction. MUST stay Optional for the same backward-
+        /// compatible Codable reason as `precip`; `resolvedPhase` infers it when nil.
+        var phase: Phase? = nil
+
+        var resolvedPhase: Phase {
+            if let phase { return phase }
+            let status = statusText.lowercased()
+            let statusWords = status.split(whereSeparator: { !$0.isLetter })
+            let hasNowWord = statusWords.contains("now")
+            let bold = subBold.lowercased()
+            let hero = (heroText ?? "").lowercased()
+            if countdownTarget != nil {
+                if hasNowWord || bold.contains("stops") {
+                    return .stopping
+                }
+                return .starting
+            }
+            if status.contains("ended") || hero == "clear" {
+                return .ended
+            }
+            if status.contains("on & off") {
+                return .intermittent
+            }
+            if hero == "ending" || bold.contains("stops") {
+                return .stopping
+            }
+            if hero == "soon" || status.contains("incoming") {
+                return .starting
+            }
+            if hasNowWord {
+                return .steady
+            }
+            return .starting
+        }
+
+        var precipNoun: String {
+            let status = statusText.lowercased()
+            if status.contains("wintry mix") { return "Wintry mix" }
+            if status.contains("snow") { return "Snow" }
+            if status.contains("hail") { return "Hail" }
+            if status.contains("sleet") { return "Sleet" }
+            if status.contains("rain") { return "Rain" }
+            let hero = (heroText ?? "").lowercased()
+            if hero.contains("wintry mix") { return "Wintry mix" }
+            if hero.contains("flurries") || hero.contains("snow") { return "Snow" }
+            return precip == .wintry ? "Snow" : "Rain"
+        }
+
+        var countdownLeadPhrase: String {
+            switch resolvedPhase {
+            case .starting: return "\(precipNoun) starts in"
+            case .stopping: return "\(precipNoun) stops in"
+            case .steady: return statusText
+            case .intermittent: return heroText ?? "Showers"
+            case .ended: return statusText
+            }
+        }
+
+        var compactPhaseLabel: String {
+            switch resolvedPhase {
+            case .starting: return "Starts"
+            case .stopping: return "Stops"
+            case .steady: return "Now"
+            case .intermittent: return "On/off"
+            case .ended: return "Clear"
+            }
+        }
+
+        var minimalPhaseLabel: String? {
+            switch resolvedPhase {
+            case .starting: return "Start"
+            case .stopping: return "Stop"
+            case .steady: return "Now"
+            case .intermittent, .ended: return nil
+            }
+        }
+
+        var expandedLeadingText: String {
+            switch resolvedPhase {
+            case .starting: return "Dry now"
+            case .stopping, .steady, .ended: return statusText
+            case .intermittent: return "On & off"
+            }
+        }
+
+        func phaseFlagText(for rawFlag: String) -> String {
+            switch resolvedPhase {
+            case .starting: return "Starts \(rawFlag)"
+            case .stopping: return "Stops \(rawFlag)"
+            case .steady, .intermittent, .ended: return rawFlag
+            }
+        }
+
+        var compactLeadingAccessibilityLabel: String {
+            switch resolvedPhase {
+            case .starting: return "\(precipNoun) starts in"
+            case .stopping: return "\(precipNoun) stops in"
+            case .steady: return statusText
+            case .intermittent: return precip == .wintry ? "On and off flurries" : "On and off showers"
+            case .ended: return "\(precipNoun) ended"
+            }
+        }
+
+        func staticAccessibilitySummary(isStale: Bool) -> String {
+            if isStale {
+                switch resolvedPhase {
+                case .starting: return "\(precipNoun) start time updating"
+                case .stopping: return "\(precipNoun) stop time updating"
+                case .steady, .intermittent, .ended: return "\(statusText), updating"
+                }
+            }
+            switch resolvedPhase {
+            case .starting:
+                return "\(precipNoun) starts soon"
+            case .stopping:
+                return "\(precipNoun) ending soon"
+            case .steady:
+                return subBold.isEmpty ? statusText : "\(statusText), \(subBold)"
+            case .intermittent:
+                return subBold.isEmpty ? compactLeadingAccessibilityLabel : "\(compactLeadingAccessibilityLabel), \(subBold)"
+            case .ended:
+                return "\(precipNoun) ended, clear"
+            }
+        }
+
+        var trackAccessibilitySummary: String {
+            let combined = (boldFirst ? subBold + subRest : subRest + subBold)
+                .replacingOccurrences(of: " · ", with: ", ")
+                .replacingOccurrences(of: "·", with: ", ")
+                .trimmingCharacters(in: CharacterSet.whitespacesAndNewlines.union(CharacterSet(charactersIn: ",")))
+            if rightText.isEmpty {
+                return combined.isEmpty ? statusText : combined
+            }
+            return combined.isEmpty ? rightText : "\(combined), \(rightText)"
+        }
     }
 
     var locationName: String

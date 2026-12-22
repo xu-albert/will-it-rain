@@ -5,6 +5,7 @@ import {
   DeviceRegistration,
   GridCell,
   LiveActivityContentState,
+  LiveActivityPhase,
   Precip,
   SummaryPeriod,
   WeatherKitForecast,
@@ -856,6 +857,7 @@ export default {
                 flagText: null,
                 flagPosition: null,
                 precip,
+                phase: 'ended',
               };
               await sendLiveActivityUpdate(activityToken, contentState, env, {
                 event: 'end',
@@ -969,6 +971,7 @@ export default {
                           statusText: copy.incoming,
                           countdownTarget: encodeActivityDate(new Date(upcomingMs)),
                           heroText: null,
+                          phase: 'starting',
                         }
                       : remainingMs > 0
                         ? {
@@ -976,12 +979,14 @@ export default {
                             statusText: copy.incoming,
                             countdownTarget: null,
                             heroText: 'Soon',
+                            phase: 'starting',
                           }
                         : {
                             ...baseState,
                             statusText: copy.fallingNow,
                             countdownTarget: null,
                             heroText: copy.fallingHero,
+                            phase: 'steady',
                           };
                   // The rain-start transition: the card is about rain on its way.
                   await sendLiveActivityUpdate(activityToken, contentState, env, {
@@ -1086,6 +1091,7 @@ export default {
                           countdownTarget: null,
                           heroText: copy.fallingHero,
                           subBold: 'no break in the next hour',
+                          phase: 'steady',
                         }
                       : canLiveCountdownEnd
                         ? {
@@ -1093,12 +1099,14 @@ export default {
                             countdownTarget: encodeActivityDate(new Date(rainEndMs)),
                             heroText: null,
                             subBold: `stops in about ${Math.max(1, minutesUntilEnd ?? 1)} min`,
+                            phase: 'stopping',
                           }
                         : {
                             ...baseState,
                             countdownTarget: null,
                             heroText: 'Ending',
                             subBold: 'stops in under 2 min',
+                            phase: 'stopping',
                           };
                   await sendLiveActivityUpdate(activityToken, contentState, env, {
                     event: 'update',
@@ -1548,7 +1556,7 @@ async function handleTestActivity(
   reqLog: RequestLogContext
 ): Promise<Response> {
   const body = await readJson<{
-    token?: unknown; precip?: unknown; event?: unknown; minutesUntil?: unknown;
+    token?: unknown; precip?: unknown; phase?: unknown; event?: unknown; minutesUntil?: unknown;
   }>(request);
   if (!body) {
     reqLog.code = 'bad_request';
@@ -1582,21 +1590,37 @@ async function handleTestActivity(
   }
 
   // Absence is meaningful here (the legacy-payload case), so only an actual
-  // 'wintry' or 'rain' sets the field; anything else leaves it out.
+  // 'wintry' or 'rain' sets the field; anything else leaves it out. When precip
+  // is omitted, phase is omitted too unless explicitly requested.
   const precip: Precip | undefined =
     body.precip === 'wintry' ? 'wintry' : body.precip === 'rain' ? 'rain' : undefined;
   const event = body.event === 'end' ? 'end' : 'update';
+  const validPhases: ReadonlySet<LiveActivityPhase> = new Set([
+    'starting',
+    'stopping',
+    'steady',
+    'intermittent',
+    'ended',
+  ]);
+  const explicitPhase =
+    typeof body.phase === 'string' && validPhases.has(body.phase as LiveActivityPhase)
+      ? (body.phase as LiveActivityPhase)
+      : undefined;
+  const phase: LiveActivityPhase | undefined =
+    explicitPhase ?? (precip !== undefined ? (event === 'end' ? 'ended' : 'starting') : undefined);
   const minutesUntil =
     typeof body.minutesUntil === 'number' && Number.isFinite(body.minutesUntil)
       ? Math.round(body.minutesUntil)
       : 25;
   const copy = copyFor(precip ?? 'rain');
 
-  // `precip` is required on LiveActivityContentState precisely so no production
-  // path can forget it — a payload without it silently reverts a snowing card
-  // to rain. This test needs to send exactly that payload on purpose, so it
-  // relaxes the field here and nowhere else.
-  const contentState: Omit<LiveActivityContentState, 'precip'> & { precip?: Precip } = {
+  // `precip` and `phase` are required on LiveActivityContentState so no
+  // production path can forget them. This test endpoint relaxes both so it can
+  // still send a legacy payload on purpose.
+  const contentState: Omit<LiveActivityContentState, 'precip' | 'phase'> & {
+    precip?: Precip;
+    phase?: LiveActivityPhase;
+  } = {
     statusText: copy.incoming,
     countdownTarget: encodeActivityDate(new Date(Date.now() + minutesUntil * 60000)),
     heroText: null,
@@ -1612,6 +1636,7 @@ async function handleTestActivity(
     flagPosition: null,
   };
   if (precip) contentState.precip = precip;
+  if (phase) contentState.phase = phase;
 
   try {
     // A hand-sent test push is one the operator wants to see now, so it goes

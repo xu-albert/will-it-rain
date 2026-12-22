@@ -1221,6 +1221,7 @@ describe('/test-activity', () => {
     expect(captured.activityPushes[0].contentState).toMatchObject({
       statusText: 'Snow incoming',
       precip: 'wintry',
+      phase: 'starting',
     });
     expect(captured.alertPushes).toBe(0);
   });
@@ -1240,6 +1241,7 @@ describe('/test-activity', () => {
     expect(await result.json()).toMatchObject({ precip: null });
     expect(captured.activityPushes).toHaveLength(1);
     expect(captured.activityPushes[0].contentState).not.toHaveProperty('precip');
+    expect(captured.activityPushes[0].contentState).not.toHaveProperty('phase');
     expect(captured.activityPushes[0].contentState.statusText).toBe('Rain incoming');
   });
 
@@ -1667,6 +1669,7 @@ describe('preventing expired 0:00 Live Activity states', () => {
           flagText: null,
           flagPosition: null,
           precip: 'rain',
+          phase: 'starting',
         },
         harness.env,
         { event: 'update', priority: LIVE_ACTIVITY_PRIORITY.transition }
@@ -1674,6 +1677,75 @@ describe('preventing expired 0:00 Live Activity states', () => {
       expect(sentStaleDate).toBe(Math.floor(Date.now() / 1000));
     } finally {
       vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends explicit phase on every production Live Activity push (starting, stopping, steady, ended)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+
+      // 1. Approaching > 2m -> starting
+      const hStart = makeHarness({ signingKey });
+      await plantWithActivity(hStart, 1, Date.now());
+      const startCaptured = await tick(hStart, rainAt(15));
+      expect(startCaptured.activityPushes[0].contentState.phase).toBe('starting');
+
+      // 2. Approaching < 2m (Soon) -> starting
+      const hSoon = makeHarness({ signingKey });
+      await plantWithActivity(hSoon, 2, Date.now());
+      const soonCaptured = await tick(hSoon, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(t - 40_000 + i * 60_000).toISOString(),
+            precipitationChance: i >= 1 ? 0.9 : 0,
+            precipitationIntensity: i >= 1 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+      expect(soonCaptured.activityPushes[0].contentState).toMatchObject({
+        heroText: 'Soon',
+        phase: 'starting',
+      });
+
+      // 3. Raining now with dry minute ahead -> stopping
+      const hStop = makeHarness({ signingKey });
+      await plantWithActivity(hStop, 3, Date.now());
+      const stopCaptured = await tick(hStop, rainingUntil(20));
+      expect(stopCaptured.activityPushes[0].contentState.phase).toBe('stopping');
+
+      // 4. Raining now < 2m left (Ending) -> stopping
+      const hEnding = makeHarness({ signingKey });
+      await plantWithActivity(hEnding, 4, Date.now());
+      const endingCaptured = await tick(hEnding, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(t - 40_000 + i * 60_000).toISOString(),
+            precipitationChance: i === 0 ? 0.9 : 0,
+            precipitationIntensity: i === 0 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+      expect(endingCaptured.activityPushes[0].contentState).toMatchObject({
+        heroText: 'Ending',
+        phase: 'stopping',
+      });
+
+      // 5. Steady rain (no dry minute in series) -> steady
+      const hSteady = makeHarness({ signingKey });
+      await plantWithActivity(hSteady, 5, Date.now());
+      const steadyCaptured = await tick(hSteady, steadyRain());
+      expect(steadyCaptured.activityPushes[0].contentState.phase).toBe('steady');
+
+      // 6. Rain ended -> ended
+      const hEnded = makeHarness({ signingKey });
+      await plantWithActivity(hEnded, 6, Date.now());
+      const endedCaptured = await tick(hEnded, justStopped());
+      expect(endedCaptured.activityPushes[0].contentState.phase).toBe('ended');
+    } finally {
       vi.useRealTimers();
     }
   });

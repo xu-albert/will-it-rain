@@ -16,34 +16,37 @@ struct RainLiveActivity: Widget {
             let style = LAStyle.of(context.state)
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 8) {
-                        PrecipGlyph(style: style, size: 16)
-                        Text(context.state.statusText)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(.white)
-                    }
-                    .padding(.leading, 4)
+                    ExpandedLeadingView(state: context.state)
+                        .padding(.leading, 4)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    HeroCountdownText(
-                        state: context.state,
-                        fontSize: 18,
-                        isStale: context.isStale,
-                        fallbackText: "Updating"
-                    )
-                    .padding(.trailing, 4)
+                    if !context.state.rightText.isEmpty {
+                        Text(context.state.rightText)
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(.white.opacity(0.62))
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+                            .padding(.trailing, 4)
+                    }
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    SlimTrackView(state: context.state)
-                        .padding(.horizontal, 4)
-                        .padding(.top, 10)
+                    VStack(spacing: 14) {
+                        ExpandedCountdownRow(
+                            state: context.state,
+                            isStale: context.isStale,
+                            fallbackText: "Updating"
+                        )
+                        SlimTrackView(state: context.state, showPhaseFlag: true)
+                    }
+                    .padding(.horizontal, 4)
+                    .padding(.top, 6)
                 }
             } compactLeading: {
-                PrecipGlyph(style: style, size: 15)
+                CompactLeadingPhaseView(state: context.state)
             } compactTrailing: {
-                CompactCountdownText(state: context.state, isStale: context.isStale)
+                CompactCountdownView(state: context.state, isStale: context.isStale)
             } minimal: {
-                PrecipGlyph(style: style, size: 15)
+                MinimalPhaseView(state: context.state, isStale: context.isStale)
             }
             .keylineTint(style.accent)
         }

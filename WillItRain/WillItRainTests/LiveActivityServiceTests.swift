@@ -50,12 +50,14 @@ final class LiveActivityServiceTests: XCTestCase {
     func testApproachingRainIsRain() throws {
         let s = try state(periods: [period(from: 20, to: 50, type: .rain)])
         XCTAssertEqual(s.precip, .rain)
+        XCTAssertEqual(s.phase, .starting)
         XCTAssertEqual(s.statusText, "Rain incoming")
     }
 
     func testApproachingSnowIsWintry() throws {
         let s = try state(periods: [period(from: 20, to: 50, type: .snow)])
         XCTAssertEqual(s.precip, .wintry)
+        XCTAssertEqual(s.phase, .starting)
         XCTAssertEqual(s.statusText, "Snow incoming")
     }
 
@@ -78,6 +80,7 @@ final class LiveActivityServiceTests: XCTestCase {
     func testFallingSnowIsWintry() throws {
         let s = try state(periods: [period(from: -10, to: 30, type: .snow)])
         XCTAssertEqual(s.precip, .wintry)
+        XCTAssertEqual(s.phase, .stopping)
         XCTAssertEqual(s.statusText, "Snowing now")
         XCTAssertEqual(s.subRest, "Snowing · ")
     }
@@ -85,6 +88,7 @@ final class LiveActivityServiceTests: XCTestCase {
     func testFallingMixedReadsAsWintryMix() throws {
         let s = try state(periods: [period(from: -10, to: 30, type: .mixed)])
         XCTAssertEqual(s.precip, .wintry)
+        XCTAssertEqual(s.phase, .stopping)
         XCTAssertEqual(s.statusText, "Wintry mix now")
         XCTAssertEqual(s.subRest, "Wintry mix · ")
     }
@@ -94,25 +98,28 @@ final class LiveActivityServiceTests: XCTestCase {
     func testIntermittentBurstsTakeTheirTypeFromTheNextBurst() throws {
         let snow = try state(periods: [period(from: 15, to: 25, type: .snow), period(from: 60, to: 80, type: .snow)])
         XCTAssertEqual(snow.precip, .wintry)
+        XCTAssertEqual(snow.phase, .intermittent)
         XCTAssertEqual(snow.heroText, "Flurries")
 
         let sleet = try state(periods: [period(from: 15, to: 25, type: .sleet), period(from: 60, to: 80, type: .sleet)])
         XCTAssertEqual(sleet.precip, .wintry)
+        XCTAssertEqual(sleet.phase, .intermittent)
         XCTAssertEqual(sleet.heroText, "Wintry mix")
 
         let rain = try state(periods: [period(from: 15, to: 25, type: .rain), period(from: 60, to: 80, type: .rain)])
         XCTAssertEqual(rain.precip, .rain)
+        XCTAssertEqual(rain.phase, .intermittent)
         XCTAssertEqual(rain.heroText, "Showers")
     }
 
-    /// The app never sends a state without `precip`; only a pre-1.1.2 Worker does.
+    /// The app never sends a state without `precip` or `phase`; only an older Worker does.
     func testEveryStateTheAppBuildsCarriesPrecip() throws {
         let states = [
             try state(periods: [period(from: 20, to: 50, type: .rain)]),
             try state(periods: [period(from: -10, to: 30, type: .rain)]),
             try state(periods: [period(from: 15, to: 25, type: .rain), period(from: 60, to: 80, type: .rain)]),
         ]
-        XCTAssertTrue(states.allSatisfy { $0.precip != nil })
+        XCTAssertTrue(states.allSatisfy { $0.precip != nil && $0.phase != nil })
     }
 
     // MARK: - Teardown
@@ -191,13 +198,16 @@ final class LiveActivityServiceTests: XCTestCase {
         let approachingSoon = try state(periods: [period(from: 1, to: 20, type: .rain)])
         XCTAssertNil(approachingSoon.countdownTarget)
         XCTAssertEqual(approachingSoon.heroText, "Soon")
+        XCTAssertEqual(approachingSoon.phase, .starting)
 
         let endingSoon = try state(periods: [period(from: -10, to: 1, type: .rain)])
         XCTAssertNil(endingSoon.countdownTarget)
         XCTAssertEqual(endingSoon.heroText, "Ending")
+        XCTAssertEqual(endingSoon.phase, .stopping)
 
         let twoMinutesOut = try state(periods: [period(from: 2, to: 20, type: .rain)])
         XCTAssertEqual(twoMinutesOut.countdownTarget, minutes(2))
         XCTAssertNil(twoMinutesOut.heroText)
+        XCTAssertEqual(twoMinutesOut.phase, .starting)
     }
 }
