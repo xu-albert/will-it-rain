@@ -68,8 +68,13 @@ struct WillItRainApp: App {
                 LiveActivityService.shared.sync(forecast: forecast, settings: settings)
 
                 let nextInterval = forecast.nextPollInterval(leadTimeMinutes: settings.leadTime)
-                BackgroundRefresh.schedule(after: nextInterval)
-                AppLogger.background.info("Background refresh completed; next interval \(Int(nextInterval))s")
+                let activeTarget = Activity<RainActivityAttributes>.activities.first?.content.state.countdownTarget
+                let refreshInterval = BackgroundRefresh.backgroundInterval(
+                    defaultInterval: nextInterval,
+                    countdownTarget: activeTarget
+                )
+                BackgroundRefresh.schedule(after: refreshInterval)
+                AppLogger.background.info("Background refresh completed; next interval \(Int(refreshInterval))s")
                 task.setTaskCompleted(success: true)
             } catch {
                 AppLogger.background.error("Background refresh failed: \(error.localizedDescription)")

@@ -104,10 +104,10 @@ final class LiveActivityService {
 
     func makeStaleDate(now: Date, state: RainActivityAttributes.ContentState) -> Date {
         let defaultStale = now.addingTimeInterval(45 * 60)
-        guard let target = state.countdownTarget, target > now else {
+        guard let target = state.countdownTarget else {
             return defaultStale
         }
-        return min(target, defaultStale)
+        return min(max(target, now), defaultStale)
     }
 
     func hasExpiredOrStaleActivity(now: Date = Date()) -> Bool {

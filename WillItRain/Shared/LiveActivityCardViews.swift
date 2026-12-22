@@ -175,57 +175,28 @@ struct HeroCountdownText: View {
     var isStale: Bool = false
     var fallbackText: String? = nil
 
-    @State private var hasExpired = false
-
-    private var activeTarget: Date? {
-        guard !isStale, !hasExpired, let target = state.countdownTarget, target > .now else {
-            return nil
-        }
-        return target
-    }
-
     var body: some View {
-        Group {
-            if let target = activeTarget {
-                HStack(alignment: .firstTextBaseline, spacing: 3) {
-                    // No .fixedSize here: forcing ideal-width measurement of the
-                    // auto-ticking timer text crashes the extension's layout pass.
-                    // Cap generously and scale down rather than truncate or wrap.
-                    Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
-                        .font(.system(size: fontSize, weight: .heavy))
-                        .monospacedDigit()
-                        .foregroundStyle(.white)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.7)
-                        .frame(maxWidth: fontSize * 3.4, alignment: .leading)
-                    Text("min")
-                        .font(.system(size: fontSize * 0.52, weight: .bold))
-                        .foregroundStyle(.white.opacity(0.72))
-                }
-            } else {
-                fallbackView
+        if !isStale, let target = state.countdownTarget, target > .now {
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                // No .fixedSize here: forcing ideal-width measurement of the
+                // auto-ticking timer text crashes the extension's layout pass.
+                // Cap generously and scale down rather than truncate or wrap.
+                Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
+                    .font(.system(size: fontSize, weight: .heavy))
+                    .monospacedDigit()
+                    .foregroundStyle(.white)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                    .frame(maxWidth: fontSize * 3.4, alignment: .leading)
+                Text("min")
+                    .font(.system(size: fontSize * 0.52, weight: .bold))
+                    .foregroundStyle(.white.opacity(0.72))
             }
+        } else {
+            Text(state.heroText ?? fallbackText ?? state.statusText)
+                .font(.system(size: fontSize * 0.84, weight: .heavy))
+                .foregroundStyle(.white)
         }
-        // In ActivityKit, `isStale` flips when `staleDate` (bound to `countdownTarget`)
-        // arrives and `chronod` re-archives the view. In live SwiftUI hosts, this task
-        // flips away at `target` instead of letting `Text(timerInterval:)` clamp at 0:00.
-        .task(id: state.countdownTarget) {
-            hasExpired = false
-            guard !isStale, let target = state.countdownTarget else { return }
-            let remaining = target.timeIntervalSinceNow
-            if remaining > 0 {
-                try? await Task.sleep(for: .seconds(remaining))
-            }
-            if !Task.isCancelled {
-                hasExpired = true
-            }
-        }
-    }
-
-    private var fallbackView: some View {
-        Text(state.heroText ?? fallbackText ?? state.statusText)
-            .font(.system(size: fontSize * 0.84, weight: .heavy))
-            .foregroundStyle(.white)
     }
 }
 
@@ -233,47 +204,21 @@ struct CompactCountdownText: View {
     let state: RainActivityAttributes.ContentState
     var isStale: Bool = false
 
-    @State private var hasExpired = false
-
     private var style: LAStyle { LAStyle.of(state) }
 
-    private var activeTarget: Date? {
-        guard !isStale, !hasExpired, let target = state.countdownTarget, target > .now else {
-            return nil
-        }
-        return target
-    }
-
     var body: some View {
-        Group {
-            if let target = activeTarget {
-                Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
-                    .font(.system(size: 13, weight: .semibold))
-                    .monospacedDigit()
-                    .foregroundStyle(style.compact)
-                    .frame(maxWidth: 46)
-                    .multilineTextAlignment(.trailing)
-            } else {
-                fallbackGlyph
-            }
+        if !isStale, let target = state.countdownTarget, target > .now {
+            Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
+                .font(.system(size: 13, weight: .semibold))
+                .monospacedDigit()
+                .foregroundStyle(style.compact)
+                .frame(maxWidth: 46)
+                .multilineTextAlignment(.trailing)
+        } else {
+            Image(systemName: state.precip == .wintry ? "cloud.snow.fill" : "cloud.rain.fill")
+                .font(.system(size: 12))
+                .foregroundStyle(style.compact)
         }
-        .task(id: state.countdownTarget) {
-            hasExpired = false
-            guard !isStale, let target = state.countdownTarget else { return }
-            let remaining = target.timeIntervalSinceNow
-            if remaining > 0 {
-                try? await Task.sleep(for: .seconds(remaining))
-            }
-            if !Task.isCancelled {
-                hasExpired = true
-            }
-        }
-    }
-
-    private var fallbackGlyph: some View {
-        Image(systemName: state.precip == .wintry ? "cloud.snow.fill" : "cloud.rain.fill")
-            .font(.system(size: 12))
-            .foregroundStyle(style.compact)
     }
 }
 

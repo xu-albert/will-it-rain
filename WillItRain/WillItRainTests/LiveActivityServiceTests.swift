@@ -161,6 +161,13 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(stale, minutes(45))
     }
 
+    func testStaleDateClampsPastCountdownTargetToNowInsteadOf45Minutes() throws {
+        var s = try state(periods: [period(from: 10, to: 40, type: .rain)])
+        s.countdownTarget = now.addingTimeInterval(-30)
+        let stale = LiveActivityService().makeStaleDate(now: now, state: s)
+        XCTAssertEqual(stale, now)
+    }
+
     func testBackgroundIntervalShortensToCountdownTargetWhenSoonerThanDefault() {
         XCTAssertEqual(
             BackgroundRefresh.backgroundInterval(defaultInterval: 15 * 60, countdownTarget: minutes(6), now: now),
@@ -173,6 +180,10 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(
             BackgroundRefresh.backgroundInterval(defaultInterval: 15 * 60, countdownTarget: nil, now: now),
             15 * 60
+        )
+        XCTAssertEqual(
+            BackgroundRefresh.backgroundInterval(defaultInterval: 15 * 60, countdownTarget: now.addingTimeInterval(-60), now: now),
+            0
         )
     }
 

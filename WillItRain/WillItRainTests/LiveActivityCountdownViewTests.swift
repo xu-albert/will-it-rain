@@ -4,9 +4,9 @@ import Vision
 import XCTest
 @testable import WillItRain
 
-/// Exercises the Dynamic Island compact and expanded countdown views in a real
-/// `UIHostingController` to verify countdowns clear at expiry and stale state
-/// instead of clamping at 0:00.
+/// Exercises the stateless Dynamic Island compact and expanded countdown views
+/// across active, stale, already-expired, wintry, and long-countdown states in
+/// a real `UIHostingController`.
 @MainActor
 final class LiveActivityCountdownViewTests: XCTestCase {
 
@@ -121,41 +121,25 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         try? data.write(to: url)
     }
 
-    func testCountdownClearsAtExpiryInsteadOfClampingAtZero() async throws {
-        let target = Date().addingTimeInterval(3.0)
+    func testActiveCountdownRendersLiveTimer() async throws {
+        let target = Date().addingTimeInterval(12 * 60 + 30)
         let state = makeState(statusText: "Rain incoming", countdownTarget: target)
         let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: false))
         defer { window.isHidden = true }
 
-        // Wait briefly for initial render while target is still in the future.
-        try await Task.sleep(for: .milliseconds(300))
-        let beforeImage = snapshot(controller.view)
-        maybeSaveEvidence(beforeImage, name: "after-di-before-expiry.png")
-        let beforeText = try recognizeText(in: beforeImage)
-        XCTAssertTrue(
-            beforeText.contains { $0.contains("0:02") || $0.contains("0:03") || $0.contains("0:01") },
-            "Expected live countdown before expiry, got: \(beforeText)"
-        )
+        try await Task.sleep(for: .milliseconds(250))
+        let image = snapshot(controller.view)
+        maybeSaveEvidence(image, name: "after-di-active.png")
+        let text = try recognizeText(in: image)
 
-        // Wait past target expiry without pushing any replacement ContentState.
-        try await Task.sleep(for: .milliseconds(3500))
-        let afterImage = snapshot(controller.view)
-        maybeSaveEvidence(afterImage, name: "after-di-post-expiry.png")
-        let afterText = try recognizeText(in: afterImage)
-
-        XCTAssertFalse(
-            afterText.contains { $0.contains("0:00") },
-            "Dynamic Island must not clamp at 0:00 after countdownTarget passes, got: \(afterText)"
-        )
         XCTAssertTrue(
-            afterText.contains { $0.localizedCaseInsensitiveContains("Updating") },
-            "Expanded Dynamic Island should show non-duplicating fallback after expiry, got: \(afterText)"
+            text.contains { $0.contains("12:") },
+            "Expected active MM:SS countdown, got: \(text)"
         )
-        let incomingCount = afterText.filter { $0.localizedCaseInsensitiveContains("Rain incoming") }.count
-        XCTAssertEqual(incomingCount, 1, "Expanded view must not duplicate statusText, got: \(afterText)")
+        XCTAssertFalse(text.contains { $0.contains("0:00") }, "Active countdown must not show 0:00, got: \(text)")
     }
 
-    func testStaleActivityHidesCountdownEvenWhenTargetIsInFuture() async throws {
+    func testStaleActivityHidesCountdownAndAvoidsStatusDuplication() async throws {
         let target = Date().addingTimeInterval(15 * 60)
         let state = makeState(statusText: "Raining now", countdownTarget: target)
         let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: true))
@@ -174,23 +158,69 @@ final class LiveActivityCountdownViewTests: XCTestCase {
             staleText.contains { $0.localizedCaseInsensitiveContains("Updating") },
             "Stale expanded view should show Updating fallback, got: \(staleText)"
         )
+        let statusCount = staleText.filter { $0.localizedCaseInsensitiveContains("Raining now") }.count
+        XCTAssertEqual(statusCount, 1, "Expanded view must not duplicate statusText, got: \(staleText)")
     }
 
-    func testValidLongCountdownsStillRenderAccurately() async throws {
-        let target = Date().addingTimeInterval(75 * 60 + 10)
-        let state = makeState(statusText: "Raining now", countdownTarget: target)
+    func testAlreadyExpiredTargetRendersNonDuplicatingFallbackWithoutZero() async throws {
+        let target = Date().addingTimeInterval(-10)
+        let state = makeState(statusText: "Rain incoming", countdownTarget: target)
         let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: false))
         defer { window.isHidden = true }
 
-        try await Task.sleep(for: .milliseconds(250))
-        let image = snapshot(controller.view)
-        maybeSaveEvidence(image, name: "after-di-long-countdown.png")
-        let text = try recognizeText(in: image)
+        try await Task.sleep(for: .milliseconds(200))
+        let expiredImage = snapshot(controller.view)
+        maybeSaveEvidence(expiredImage, name: "after-di-expired-render.png")
+        let expiredText = try recognizeText(in: expiredImage)
 
+        XCTAssertFalse(expiredText.contains { $0.contains("0:00") }, "Expired target must not show 0:00, got: \(expiredText)")
         XCTAssertTrue(
-            text.contains { $0.contains("75:") || $0.contains("74:") },
-            "Valid long countdown must still render MM:SS, got: \(text)"
+            expiredText.contains { $0.localizedCaseInsensitiveContains("Updating") },
+            "Expired expanded view should show Updating fallback, got: \(expiredText)"
         )
-        XCTAssertFalse(text.contains { $0.contains("0:00") }, "Long countdown must not show 0:00, got: \(text)")
+        let incomingCount = expiredText.filter { $0.localizedCaseInsensitiveContains("Rain incoming") }.count
+        XCTAssertEqual(incomingCount, 1, "Expanded view must not duplicate statusText, got: \(expiredText)")
+    }
+
+    func testWintryStaleActivityHidesCountdown() async throws {
+        let target = Date().addingTimeInterval(10 * 60)
+        let state = makeState(statusText: "Snow incoming", countdownTarget: target, precip: .wintry)
+        let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: true))
+        defer { window.isHidden = true }
+
+        try await Task.sleep(for: .milliseconds(200))
+        let wintryImage = snapshot(controller.view)
+        maybeSaveEvidence(wintryImage, name: "after-di-wintry-stale.png")
+        let text = try recognizeText(in: wintryImage)
+
+        XCTAssertFalse(text.contains { $0.contains(":") }, "Wintry stale activity should hide the timer, got: \(text)")
+        XCTAssertTrue(
+            text.contains { $0.localizedCaseInsensitiveContains("Updating") },
+            "Wintry stale expanded view should show Updating fallback, got: \(text)"
+        )
+    }
+
+    func testValidLongCountdownsStillRenderAccurately() async throws {
+        for (minutes, expectedPrefix, filename) in [
+            (60, "60:", "after-di-60m-countdown.png"),
+            (75, "75:", "after-di-75m-countdown.png"),
+        ] {
+            let target = Date().addingTimeInterval(TimeInterval(minutes * 60 + 10))
+            let state = makeState(statusText: "Raining now", countdownTarget: target)
+            let (window, controller) = mount(DynamicIslandTestHarness(state: state, isStale: false))
+            defer { window.isHidden = true }
+
+            try await Task.sleep(for: .milliseconds(250))
+            let image = snapshot(controller.view)
+            maybeSaveEvidence(image, name: filename)
+            let text = try recognizeText(in: image)
+
+            let fallbackPrefix = "\(minutes - 1):"
+            XCTAssertTrue(
+                text.contains { $0.contains(expectedPrefix) || $0.contains(fallbackPrefix) },
+                "Valid \(minutes)m10s countdown must still render MM:SS, got: \(text)"
+            )
+            XCTAssertFalse(text.contains { $0.contains("0:00") }, "Long countdown must not show 0:00, got: \(text)")
+        }
     }
 }

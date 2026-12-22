@@ -249,8 +249,8 @@ export async function sendLiveActivityUpdate(
       ? Math.floor(contentState.countdownTarget + APPLE_REFERENCE_DATE_OFFSET_SECONDS)
       : undefined;
   const staleDate =
-    targetUnixSeconds !== undefined && targetUnixSeconds > nowSeconds
-      ? Math.min(targetUnixSeconds, defaultStaleDate)
+    targetUnixSeconds !== undefined
+      ? Math.min(Math.max(targetUnixSeconds, nowSeconds), defaultStaleDate)
       : defaultStaleDate;
 
   const aps: Record<string, unknown> = {
