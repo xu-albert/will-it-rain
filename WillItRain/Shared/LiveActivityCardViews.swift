@@ -395,7 +395,7 @@ struct LockScreenActivityView: View {
             headerRow
             heroRow
                 .padding(.top, 11)
-            SlimTrackView(state: state, isStale: isStaleOrExpiredCountdown)
+            SlimTrackView(state: state, isStale: isStale)
                 .padding(.top, 18)
                 .padding(.horizontal, 4)
         }
@@ -512,6 +512,9 @@ struct SlimTrackView: View {
     var isStale: Bool = false
 
     private var style: LAStyle { LAStyle.of(state) }
+    private var effectiveIsStale: Bool {
+        isStale || (state.countdownTarget.map { $0 <= .now } ?? false)
+    }
 
     private var hourFractions: [Double] {
         guard state.windowMinutes >= 60 else { return [] }
@@ -529,13 +532,13 @@ struct SlimTrackView: View {
                 let w = geo.size.width
                 ZStack(alignment: .leading) {
                     // flag above the track
-                    if !isStale, let flag = state.flagText, let pos = state.flagPosition {
+                    if !effectiveIsStale, let flag = state.flagText, let pos = state.flagPosition {
                         let label = showPhaseFlag ? state.phaseFlagText(for: flag) : flag
-                        // 12-hour strings like "Starts 12:45 PM" are ~74 pt wide;
-                        // size the edge inset from label length so flags never clip.
+                        // 12-hour strings like "Starts 12:45 PM" or "7:50 PM" need an
+                        // edge inset scaled to label length so flags never clip.
                         let halfFlag: CGFloat = showPhaseFlag
                             ? max(38, CGFloat(label.count) * 3.1 + 4)
-                            : 12
+                            : max(12, CGFloat(label.count) * 3.1 + 4)
                         Text(label)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(style.flag)
@@ -595,9 +598,9 @@ struct SlimTrackView: View {
             .foregroundStyle(.white.opacity(0.4))
             .padding(.top, 5)
         }
-        .opacity(isStale ? 0.45 : 1)
+        .opacity(effectiveIsStale ? 0.45 : 1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(isStale ? "Forecast updating" : state.trackAccessibilitySummary)
+        .accessibilityLabel(effectiveIsStale ? "Forecast updating" : state.trackAccessibilitySummary)
     }
 }
 #endif

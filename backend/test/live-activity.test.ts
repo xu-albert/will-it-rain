@@ -1841,4 +1841,79 @@ describe('preventing expired 0:00 Live Activity states', () => {
       vi.useRealTimers();
     }
   });
+
+  it('leaves omitted timeZoneIdentifier undefined on /register so State B uses break ahead instead of UTC', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseMs = Date.parse('2026-12-30T02:32:00.000Z');
+      vi.setSystemTime(new Date(baseMs));
+      const harness = makeHarness({ signingKey });
+      const { lat, lon } = coordsForCell(0);
+
+      const regRes = await worker.fetch(
+        new Request('https://worker.test/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+          body: JSON.stringify({
+            token: fakeToken(1),
+            lat,
+            lon,
+            leadTimeMinutes: 30,
+          }),
+        }),
+        harness.env
+      );
+      expect(regRes.status).toBe(200);
+
+      const actRes = await worker.fetch(
+        new Request('https://worker.test/register-activity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+          body: JSON.stringify({
+            token: fakeToken(1),
+            activityToken: activityTokenFor(1),
+          }),
+        }),
+        harness.env
+      );
+      expect(actRes.status).toBe(200);
+
+      const captured = await tick(harness, rainingUntil(20));
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].contentState.subBold).toBe('break ahead');
+      expect(captured.activityPushes[0].contentState.flagText).toBeNull();
+      expect(captured.activityPushes[0].contentState.flagPosition).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('omits Worker track flag when rainEndMs exceeds the 90-minute track window', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseMs = Date.parse('2026-12-30T02:32:00.000Z');
+      vi.setSystemTime(new Date(baseMs));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, baseMs, { timeZoneIdentifier: 'America/Los_Angeles' });
+
+      // 100 minutes until stop: past the 90-minute track window.
+      const captured = await tick(harness, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 105 }, (_, i) => ({
+            startTime: new Date(t + i * 60_000).toISOString(),
+            precipitationChance: i < 100 ? 0.9 : 0,
+            precipitationIntensity: i < 100 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].contentState.subBold).toBe('stops around 8:12 PM');
+      expect(captured.activityPushes[0].contentState.flagText).toBeNull();
+      expect(captured.activityPushes[0].contentState.flagPosition).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

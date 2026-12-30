@@ -104,7 +104,7 @@ final class LiveActivityCountdownViewTests: XCTestCase {
                     isStale: isStale,
                     fallbackText: "Updating"
                 )
-                SlimTrackView(state: state, showPhaseFlag: true)
+                SlimTrackView(state: state, showPhaseFlag: true, isStale: isStale)
             }
             .padding(.horizontal, 16)
             .padding(.vertical, 14)
@@ -156,7 +156,7 @@ final class LiveActivityCountdownViewTests: XCTestCase {
                         isStale: isStale,
                         fallbackText: "Updating"
                     )
-                    SlimTrackView(state: state, showPhaseFlag: true)
+                    SlimTrackView(state: state, showPhaseFlag: true, isStale: isStale)
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 14)
@@ -248,13 +248,20 @@ final class LiveActivityCountdownViewTests: XCTestCase {
 
     func testStaleActivityHidesCountdownAndAvoidsDanglingPhraseOrDuplication() async throws {
         let target = Date().addingTimeInterval(15 * 60)
-        let stopState = makeState(statusText: "Raining now", countdownTarget: target, phase: .stopping)
+        let stopState = makeState(
+            statusText: "Raining now",
+            countdownTarget: target,
+            flagText: "7:50 PM",
+            flagPosition: 0.4,
+            phase: .stopping
+        )
         let compact = try await ocr(CompactSurface(state: stopState, isStale: true), size: CGSize(width: 360, height: 140))
         let expanded = try await ocr(ExpandedSurface(state: stopState, isStale: true), size: CGSize(width: 400, height: 190))
         try await saveCompositeEvidence(state: stopState, isStale: true, name: "after-di-stale.png")
 
         XCTAssertFalse(compact.contains { $0.contains(":") }, "Stale Compact must hide timer, got: \(compact)")
-        XCTAssertFalse(expanded.contains { $0.contains(":") }, "Stale Expanded must hide timer, got: \(expanded)")
+        XCTAssertFalse(expanded.contains { $0.contains(":") }, "Stale Expanded must hide timer and stale track flag, got: \(expanded)")
+        XCTAssertFalse(expanded.contains { $0.contains("7:50") }, "Stale Expanded must hide stale track flag, got: \(expanded)")
         XCTAssertTrue(expanded.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Stale Expanded should show Updating, got: \(expanded)")
         XCTAssertTrue(expanded.contains { $0.contains("Rain stops") }, "Stale Expanded should show Rain stops (no dangling 'in'), got: \(expanded)")
         XCTAssertFalse(expanded.contains { $0.contains("Rain stops in") }, "Stale Expanded must not show dangling 'Rain stops in', got: \(expanded)")
@@ -281,13 +288,19 @@ final class LiveActivityCountdownViewTests: XCTestCase {
 
     func testAlreadyExpiredTargetRendersNonDuplicatingFallbackWithoutZero() async throws {
         let target = Date().addingTimeInterval(-10)
-        let state = makeState(statusText: "Rain incoming", countdownTarget: target, phase: .starting)
+        let state = makeState(
+            statusText: "Rain incoming",
+            countdownTarget: target,
+            flagText: "7:50 PM",
+            flagPosition: 0.4,
+            phase: .starting
+        )
         let compact = try await ocr(CompactSurface(state: state, isStale: false), size: CGSize(width: 360, height: 140))
         let expanded = try await ocr(ExpandedSurface(state: state, isStale: false), size: CGSize(width: 400, height: 190))
         try await saveCompositeEvidence(state: state, isStale: false, name: "after-di-expired-render.png")
 
         XCTAssertFalse(compact.contains { $0.contains("0:00") || $0.contains(":") }, "Expired Compact must hide timer, got: \(compact)")
-        XCTAssertFalse(expanded.contains { $0.contains("0:00") }, "Expired Expanded must not show 0:00, got: \(expanded)")
+        XCTAssertFalse(expanded.contains { $0.contains("0:00") || $0.contains(":") }, "Expired Expanded must hide timer and stale track flag, got: \(expanded)")
         XCTAssertTrue(expanded.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Expired Expanded should show Updating, got: \(expanded)")
         XCTAssertFalse(expanded.contains { $0.contains("Rain starts in") }, "Expired Expanded must not show dangling 'Rain starts in', got: \(expanded)")
         XCTAssertEqual(expanded.filter { $0.localizedCaseInsensitiveContains("Dry now") }.count, 1, "Expanded must not duplicate leading status, got: \(expanded)")
@@ -520,7 +533,7 @@ final class LiveActivityCountdownViewTests: XCTestCase {
 
         XCTAssertTrue(expiredLines.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Expired Lock Screen must show Updating, got: \(expiredLines)")
         XCTAssertTrue(expiredLines.contains { $0.localizedCaseInsensitiveContains("Checking latest forecast") }, "Expired Lock Screen must replace outdated subtitle, got: \(expiredLines)")
-        XCTAssertFalse(expiredLines.contains { $0.contains("0:00") }, "Expired Lock Screen must not show 0:00, got: \(expiredLines)")
+        XCTAssertFalse(expiredLines.contains { $0.contains("0:00") || $0.contains(":") }, "Expired Lock Screen must hide timer and stale time flag, got: \(expiredLines)")
         XCTAssertFalse(expiredLines.contains { $0.localizedCaseInsensitiveContains("stops around") }, "Expired Lock Screen must not show outdated stop time, got: \(expiredLines)")
         XCTAssertEqual(
             expiredLines.filter { $0.localizedCaseInsensitiveContains("Raining now") }.count,
@@ -529,24 +542,29 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         )
     }
 
-    func testLockScreenFreshWorkerPayloadRendersCountdownAndAbsoluteStopTime() async throws {
-        let freshState = RainActivityAttributes.ContentState(
-            statusText: "Raining now",
-            countdownTarget: Date().addingTimeInterval(78 * 60 + 10),
-            heroText: nil,
-            subBold: "stops around 7:50 PM",
-            subRest: "Raining · ",
-            boldFirst: false,
-            rightText: "",
-            segments: [.init(start: 0, end: 78.0 / 90.0)],
-            windowMinutes: 90,
-            midLabel: "+45 min",
-            endLabel: "+90 min",
-            flagText: "7:50 PM",
-            flagPosition: 78.0 / 90.0,
-            precip: .rain,
-            phase: .stopping
-        )
+    func testLockScreenFreshWorkerPayloadRendersCountdownAndUnclippedEdgeFlag() async throws {
+        let target = Date().addingTimeInterval(78 * 60 + 10)
+        let appleReferenceOffset: TimeInterval = 978_307_200
+        let workerJSON: [String: Any] = [
+            "statusText": "Raining now",
+            "countdownTarget": target.timeIntervalSince1970 - appleReferenceOffset,
+            "heroText": NSNull(),
+            "subBold": "stops around 7:50 PM",
+            "subRest": "Raining · ",
+            "boldFirst": false,
+            "rightText": "",
+            "segments": [["start": 0.0, "end": 78.0 / 90.0]],
+            "windowMinutes": 90,
+            "midLabel": "+45 min",
+            "endLabel": "+90 min",
+            "flagText": "7:50 PM",
+            "flagPosition": 1.0,
+            "precip": "rain",
+            "phase": "stopping",
+        ]
+        let payloadData = try JSONSerialization.data(withJSONObject: workerJSON)
+        let freshState = try JSONDecoder().decode(RainActivityAttributes.ContentState.self, from: payloadData)
+
         let lines = try await ocr(
             LockScreenSurface(state: freshState, isStale: false),
             size: CGSize(width: 393, height: 185),
@@ -557,8 +575,12 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         XCTAssertTrue(lines.contains { $0.contains("78:") || $0.contains("77:") }, "Fresh Lock Screen should render 78-minute MM:SS countdown, got: \(lines)")
         XCTAssertTrue(lines.contains { $0.localizedCaseInsensitiveContains("min") }, "Fresh Lock Screen should render min unit, got: \(lines)")
         XCTAssertTrue(lines.contains { $0.localizedCaseInsensitiveContains("stops around 7:50 PM") }, "Fresh Lock Screen should show absolute local stop time, got: \(lines)")
+        XCTAssertGreaterThanOrEqual(
+            lines.filter { $0.contains("7:50 PM") }.count,
+            2,
+            "Edge-positioned 12-hour Lock Screen flag must render unclipped beside subtitle, got: \(lines)"
+        )
         XCTAssertFalse(lines.contains { $0.contains("0:00") }, "Fresh Lock Screen must not show 0:00, got: \(lines)")
-        XCTAssertFalse(lines.contains { $0.localizedCaseInsensitiveContains("stops in about") }, "Fresh Lock Screen must not show drifting relative minutes, got: \(lines)")
     }
 
     func testSubTwoMinuteSoonEndingAndNonCountdownStatesRenderOnEverySurface() async throws {

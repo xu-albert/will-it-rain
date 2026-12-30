@@ -39,7 +39,7 @@ struct RainLiveActivity: Widget {
                         SlimTrackView(
                             state: context.state,
                             showPhaseFlag: true,
-                            isStale: context.isStale || (context.state.countdownTarget.map { $0 <= .now } ?? false)
+                            isStale: context.isStale
                         )
                     }
                     .padding(.horizontal, 4)

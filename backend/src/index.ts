@@ -706,10 +706,8 @@ export default {
               : undefined;
 
           // iOS `liveactivitiesd` enforces a 120-second minimum floor on `stale-date`,
-          // so fresh updates with less than 2 minutes remaining cannot be marked
-          // stale at 0:00 and omit `countdownTarget` instead.
-          // 120s OS staleDate floor + STALE_LEAD_SECONDS lead buffer so staleDate
-          // always fires ahead of countdownTarget expiry.
+          // so fresh updates with less than 120s + STALE_LEAD_SECONDS remaining
+          // cannot fire stale ahead of 0:00 and omit `countdownTarget` instead.
           const MIN_LIVE_COUNTDOWN_MS = (120 + STALE_LEAD_SECONDS) * 1000;
           const upcomingRainStart = !rainingNow
             ? minutes.find((m) => new Date(m.startTime).getTime() + 60_000 > now && isWet(m))
@@ -965,9 +963,10 @@ export default {
                 await endLiveActivity(device.token, activityToken, 'dry_end');
               } else if (budget.spend()) {
                 try {
-                  const segments = computeSegments(minutes, isWet, now, ACTIVITY_WINDOW_MINUTES);
+                  const stateANow = Date.now();
+                  const segments = computeSegments(minutes, isWet, stateANow, ACTIVITY_WINDOW_MINUTES);
                   const upcomingMs = new Date(upcomingRainStart.startTime).getTime();
-                  const remainingMs = upcomingMs - now;
+                  const remainingMs = upcomingMs - stateANow;
                   const baseState = {
                     subBold: copy.expected,
                     subRest: ' · next hour',
@@ -977,8 +976,7 @@ export default {
                     windowMinutes: ACTIVITY_WINDOW_MINUTES,
                     midLabel: '+45 min',
                     endLabel: '+90 min',
-                    // No flag from the server: DeviceRegistration has no timezone, so a
-                    // clock time would render in UTC. The app's own refreshes set it.
+                    // State A Worker pushes omit the track flag; the app's own refreshes set it.
                     flagText: null,
                     flagPosition: null,
                     precip,
@@ -1082,18 +1080,23 @@ export default {
             //     activity and dropping its token (transition).
             // A push failure here must never break the alert loop.
             if (rainingNow && activityToken) {
+              const stateBNow = Date.now();
               const rainEndMs = rainEnd ? new Date(rainEnd.startTime).getTime() : undefined;
-              if (rainEndMs !== undefined && rainEndMs <= now) {
+              if (rainEndMs !== undefined && rainEndMs <= stateBNow) {
                 await endLiveActivity(device.token, activityToken, 'rain_end');
               } else if (budget.spend()) {
                 const activityKind = rainEndMs === undefined ? 'steady_rain' : 'raining_now';
                 try {
-                  const segments = computeSegments(minutes, isWet, now, ACTIVITY_WINDOW_MINUTES);
-                  const canLiveCountdownEnd = rainEndMs !== undefined && rainEndMs - now >= MIN_LIVE_COUNTDOWN_MS;
+                  const segments = computeSegments(minutes, isWet, stateBNow, ACTIVITY_WINDOW_MINUTES);
+                  const canLiveCountdownEnd =
+                    rainEndMs !== undefined && rainEndMs - stateBNow >= MIN_LIVE_COUNTDOWN_MS;
                   const stopTimeLabel =
                     canLiveCountdownEnd && rainEndMs !== undefined
                       ? formatLocalShortTime(new Date(rainEndMs), device.timeZoneIdentifier)
                       : null;
+                  const stopWithinWindow =
+                    rainEndMs !== undefined && rainEndMs - stateBNow <= ACTIVITY_WINDOW_MINUTES * 60_000;
+                  const flagText = stopTimeLabel && stopWithinWindow ? stopTimeLabel : null;
                   const baseState = {
                     statusText: copy.fallingNow,
                     subRest: copy.fallingVerb,
@@ -1103,8 +1106,8 @@ export default {
                     windowMinutes: ACTIVITY_WINDOW_MINUTES,
                     midLabel: '+45 min',
                     endLabel: '+90 min',
-                    flagText: stopTimeLabel,
-                    flagPosition: stopTimeLabel ? (segments[0]?.end ?? null) : null,
+                    flagText,
+                    flagPosition: flagText ? (segments[0]?.end ?? null) : null,
                     precip,
                   };
                   const contentState: LiveActivityContentState =
@@ -1297,7 +1300,7 @@ interface RegistrationSettings {
   quietHoursEnabled: boolean;
   quietHoursStartMinutes: number;
   quietHoursEndMinutes: number;
-  timeZoneIdentifier: string;
+  timeZoneIdentifier?: string;
 }
 
 type WriteDecision = 'write' | 'unchanged' | 'cooling-down' | 'opt-outs-only';
@@ -1388,7 +1391,7 @@ function writeDecision(
     (existing.quietHoursEnabled ?? false) !== settings.quietHoursEnabled ||
     (existing.quietHoursStartMinutes ?? 22 * 60) !== settings.quietHoursStartMinutes ||
     (existing.quietHoursEndMinutes ?? 7 * 60) !== settings.quietHoursEndMinutes ||
-    (existing.timeZoneIdentifier ?? 'UTC') !== settings.timeZoneIdentifier;
+    existing.timeZoneIdentifier !== settings.timeZoneIdentifier;
   if (!changed) return 'unchanged';
 
   if (sinceWrite >= DEVICE_REWRITE_COOLDOWN_SECONDS * 1000) return 'write';
@@ -1882,7 +1885,7 @@ async function handleRegister(
       : 7 * 60,
     timeZoneIdentifier: isValidTimeZoneIdentifier(body.timeZoneIdentifier)
       ? body.timeZoneIdentifier
-      : 'UTC',
+      : undefined,
   };
 
   // Opening a *new* grid cell is the expensive act: it adds ~4,383 WeatherKit
