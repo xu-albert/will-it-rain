@@ -219,6 +219,10 @@ export type LiveActivityEvent = 'update' | 'end';
 //
 // The widget's countdown ticks on-device between pushes, so a keepalive that
 // arrives a little late leaves the card correct, just slightly less fresh.
+// Lead time ahead of countdownTarget so iOS liveactivitiesd/chronod swap the
+// timer for the stale fallback before Text(timerInterval:) reaches 0:00.
+export const STALE_LEAD_SECONDS = 15;
+
 export const LIVE_ACTIVITY_PRIORITY = { transition: 10, keepalive: 5 } as const;
 export type LiveActivityPriority = (typeof LIVE_ACTIVITY_PRIORITY)[keyof typeof LIVE_ACTIVITY_PRIORITY];
 
@@ -252,7 +256,7 @@ export async function sendLiveActivityUpdate(
       : undefined;
   const staleDate =
     targetUnixSeconds !== undefined
-      ? Math.min(Math.max(targetUnixSeconds, nowSeconds), defaultStaleDate)
+      ? Math.min(Math.max(targetUnixSeconds - STALE_LEAD_SECONDS, nowSeconds), defaultStaleDate)
       : defaultStaleDate;
 
   const aps: Record<string, unknown> = {

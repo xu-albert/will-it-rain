@@ -386,13 +386,16 @@ struct LockScreenActivityView: View {
     var isStale: Bool = false
 
     private var style: LAStyle { LAStyle.of(state) }
+    private var isStaleOrExpiredCountdown: Bool {
+        isStale || (state.countdownTarget.map { $0 <= .now } ?? false)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             headerRow
             heroRow
                 .padding(.top, 11)
-            SlimTrackView(state: state)
+            SlimTrackView(state: state, isStale: isStale)
                 .padding(.top, 18)
                 .padding(.horizontal, 4)
         }
@@ -427,7 +430,7 @@ struct LockScreenActivityView: View {
     private var heroRow: some View {
         HStack(alignment: .bottom, spacing: 12) {
             VStack(alignment: .leading, spacing: 5) {
-                HeroCountdownText(state: state, fontSize: 31, isStale: isStale)
+                HeroCountdownText(state: state, fontSize: 31, isStale: isStaleOrExpiredCountdown)
                 contextLine
             }
             Spacer()
@@ -439,16 +442,24 @@ struct LockScreenActivityView: View {
         }
     }
 
+    @ViewBuilder
     private var contextLine: some View {
-        let bold = Text(state.subBold)
-            .fontWeight(.semibold)
-            .foregroundColor(.white)
-        let rest = Text(state.subRest)
-            .fontWeight(.medium)
-            .foregroundColor(.white.opacity(0.72))
-        return (state.boldFirst ? bold + rest : rest + bold)
-            .font(.system(size: 13))
-            .lineLimit(1)
+        if isStaleOrExpiredCountdown {
+            Text("Checking latest forecast")
+                .font(.system(size: 13, weight: .medium))
+                .foregroundStyle(.white.opacity(0.72))
+                .lineLimit(1)
+        } else {
+            let bold = Text(state.subBold)
+                .fontWeight(.semibold)
+                .foregroundColor(.white)
+            let rest = Text(state.subRest)
+                .fontWeight(.medium)
+                .foregroundColor(.white.opacity(0.72))
+            (state.boldFirst ? bold + rest : rest + bold)
+                .font(.system(size: 13))
+                .lineLimit(1)
+        }
     }
 }
 
@@ -463,21 +474,26 @@ struct HeroCountdownText: View {
 
     var body: some View {
         if !isStale, let target = state.countdownTarget, target > .now {
-            HStack(alignment: .firstTextBaseline, spacing: 3) {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
                 // No .fixedSize here: forcing ideal-width measurement of the
                 // auto-ticking timer text crashes the extension's layout pass.
-                // Cap generously and scale down rather than truncate or wrap.
+                // Cap tightly enough to avoid a wide gap before "min" and scale
+                // down rather than truncate or wrap.
                 Text(timerInterval: Date.now...target, countsDown: true, showsHours: false)
                     .font(.system(size: fontSize, weight: .heavy))
                     .monospacedDigit()
                     .foregroundStyle(.white)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
-                    .frame(maxWidth: fontSize * 3.4, alignment: .leading)
+                    .frame(maxWidth: fontSize * 2.8, alignment: .leading)
                 Text("min")
                     .font(.system(size: fontSize * 0.52, weight: .bold))
                     .foregroundStyle(.white.opacity(0.72))
             }
+        } else if isStale || state.countdownTarget != nil {
+            Text("Updating")
+                .font(.system(size: fontSize * 0.84, weight: .heavy))
+                .foregroundStyle(.white)
         } else {
             Text(state.heroText ?? state.statusText)
                 .font(.system(size: fontSize * 0.84, weight: .heavy))
@@ -493,8 +509,12 @@ struct HeroCountdownText: View {
 struct SlimTrackView: View {
     let state: RainActivityAttributes.ContentState
     var showPhaseFlag: Bool = false
+    var isStale: Bool = false
 
     private var style: LAStyle { LAStyle.of(state) }
+    private var effectiveIsStale: Bool {
+        isStale || (state.countdownTarget.map { $0 <= .now } ?? false)
+    }
 
     private var hourFractions: [Double] {
         guard state.windowMinutes >= 60 else { return [] }
@@ -512,13 +532,13 @@ struct SlimTrackView: View {
                 let w = geo.size.width
                 ZStack(alignment: .leading) {
                     // flag above the track
-                    if let flag = state.flagText, let pos = state.flagPosition {
+                    if !effectiveIsStale, let flag = state.flagText, let pos = state.flagPosition {
                         let label = showPhaseFlag ? state.phaseFlagText(for: flag) : flag
-                        // 12-hour strings like "Starts 12:45 PM" are ~74 pt wide;
-                        // size the edge inset from label length so flags never clip.
+                        // 12-hour strings like "Starts 12:45 PM" or "7:50 PM" need an
+                        // edge inset scaled to label length so flags never clip.
                         let halfFlag: CGFloat = showPhaseFlag
                             ? max(38, CGFloat(label.count) * 3.1 + 4)
-                            : 12
+                            : max(12, CGFloat(label.count) * 3.1 + 4)
                         Text(label)
                             .font(.system(size: 9.5, weight: .semibold))
                             .foregroundStyle(style.flag)
@@ -578,8 +598,9 @@ struct SlimTrackView: View {
             .foregroundStyle(.white.opacity(0.4))
             .padding(.top, 5)
         }
+        .opacity(effectiveIsStale ? 0.45 : 1)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(state.trackAccessibilitySummary)
+        .accessibilityLabel(effectiveIsStale ? "Forecast updating" : state.trackAccessibilitySummary)
     }
 }
 #endif

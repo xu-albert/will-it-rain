@@ -75,6 +75,7 @@ async function plantWithActivity(
     withActivity?: boolean;
     rainStartEnabled?: boolean;
     rainEndEnabled?: boolean;
+    timeZoneIdentifier?: string;
   } = {}
 ): Promise<void> {
   const { lat, lon } = coordsForCell(0);
@@ -87,6 +88,7 @@ async function plantWithActivity(
       leadTimeMinutes: options.leadTimeMinutes ?? 30,
       rainStartEnabled: options.rainStartEnabled,
       rainEndEnabled: options.rainEndEnabled,
+      timeZoneIdentifier: options.timeZoneIdentifier,
       registeredAt: new Date(now - n * 1000).toISOString(),
       renewedAt: new Date(now).toISOString(),
     }),
@@ -928,7 +930,7 @@ describe('Live Activity refreshes are independent of the notification toggles', 
     expect(captured.activityPushes[0].event).toBe('update');
     expect(captured.activityPushes[0].contentState).toMatchObject({
       statusText: 'Raining now',
-      subBold: 'stops in about 20 min',
+      subBold: 'break ahead',
       heroText: null,
     });
     expect(typeof captured.activityPushes[0].contentState.countdownTarget).toBe('number');
@@ -1658,7 +1660,7 @@ describe('preventing expired 0:00 Live Activity states', () => {
       const push = captured.activityPushes[0];
       const expectedUnix = Math.floor((Date.now() + 8 * 60_000 + 20_000) / 1000);
       expect(push.contentState.countdownTarget).toBe(expectedUnix - APPLE_EPOCH_OFFSET);
-      expect(push.aps['stale-date']).toBe(expectedUnix);
+      expect(push.aps['stale-date']).toBe(expectedUnix - 15);
 
       // Direct APNs helper clamp: a non-null target <= nowSeconds clamps to nowSeconds, not +45m.
       const { sendLiveActivityUpdate, encodeActivityDate, LIVE_ACTIVITY_PRIORITY } = await import('../src/apns');
@@ -1761,6 +1763,155 @@ describe('preventing expired 0:00 Live Activity states', () => {
       await plantWithActivity(hEnded, 6, Date.now());
       const endedCaptured = await tick(hEnded, justStopped());
       expect(endedCaptured.activityPushes[0].contentState.phase).toBe('ended');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('formats State B stop subtitle as absolute local time when timeZoneIdentifier is stored and non-drifting copy when absent', async () => {
+    vi.useFakeTimers();
+    try {
+      // Dec 29, 2026 18:32:00 PST (2026-12-30T02:32:00Z); +78 min = 7:50 PM PST.
+      const baseMs = Date.parse('2026-12-30T02:32:00.000Z');
+      vi.setSystemTime(new Date(baseMs));
+
+      const withTz = makeHarness({ signingKey });
+      await plantWithActivity(withTz, 1, baseMs, { timeZoneIdentifier: 'America/Los_Angeles' });
+
+      const seventyEightMinForecast = (t: number) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 85 }, (_, i) => ({
+            startTime: new Date(t + i * 60_000).toISOString(),
+            precipitationChance: i < 78 ? 0.9 : 0,
+            precipitationIntensity: i < 78 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      });
+
+      const tzCaptured = await tick(withTz, seventyEightMinForecast);
+      expect(tzCaptured.activityPushes).toHaveLength(1);
+      const tzState = tzCaptured.activityPushes[0].contentState;
+      expect(tzState.subBold).toBe('stops around 7:50 PM');
+      expect(tzState.subBold).not.toMatch(/stops in about \d+ min/);
+      expect(tzState.flagText).toBe('7:50 PM');
+      expect(tzState.flagPosition).toBeCloseTo(78 / 90, 5);
+
+      const withoutTz = makeHarness({ signingKey });
+      await plantWithActivity(withoutTz, 2, baseMs);
+      const noTzCaptured = await tick(withoutTz, seventyEightMinForecast);
+      expect(noTzCaptured.activityPushes).toHaveLength(1);
+      const noTzState = noTzCaptured.activityPushes[0].contentState;
+      expect(noTzState.subBold).toBe('break ahead');
+      expect(noTzState.subBold).not.toMatch(/stops in about \d+ min/);
+      expect(noTzState.flagText).toBeNull();
+      expect(noTzState.flagPosition).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('omits live countdownTarget below 135s (120s OS staleDate floor + 15s lead buffer)', async () => {
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(new Date('2026-12-22T10:00:00.000Z'));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, Date.now());
+
+      // +125s remaining sits inside 120s floor + 15s lead, so it must send Ending (no countdownTarget).
+      const captured = await tick(harness, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 60 }, (_, i) => ({
+            startTime: new Date(t + 5_000 + i * 60_000).toISOString(),
+            precipitationChance: i < 2 ? 0.9 : 0,
+            precipitationIntensity: i < 2 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].contentState).toMatchObject({
+        statusText: 'Raining now',
+        countdownTarget: null,
+        heroText: 'Ending',
+        phase: 'stopping',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('leaves omitted timeZoneIdentifier undefined on /register so State B uses break ahead instead of UTC', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseMs = Date.parse('2026-12-30T02:32:00.000Z');
+      vi.setSystemTime(new Date(baseMs));
+      const harness = makeHarness({ signingKey });
+      const { lat, lon } = coordsForCell(0);
+
+      const regRes = await worker.fetch(
+        new Request('https://worker.test/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+          body: JSON.stringify({
+            token: fakeToken(1),
+            lat,
+            lon,
+            leadTimeMinutes: 30,
+          }),
+        }),
+        harness.env
+      );
+      expect(regRes.status).toBe(200);
+
+      const actRes = await worker.fetch(
+        new Request('https://worker.test/register-activity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'CF-Connecting-IP': '198.51.100.10' },
+          body: JSON.stringify({
+            token: fakeToken(1),
+            activityToken: activityTokenFor(1),
+          }),
+        }),
+        harness.env
+      );
+      expect(actRes.status).toBe(200);
+
+      const captured = await tick(harness, rainingUntil(20));
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].contentState.subBold).toBe('break ahead');
+      expect(captured.activityPushes[0].contentState.flagText).toBeNull();
+      expect(captured.activityPushes[0].contentState.flagPosition).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('omits Worker track flag when rainEndMs exceeds the 90-minute track window', async () => {
+    vi.useFakeTimers();
+    try {
+      const baseMs = Date.parse('2026-12-30T02:32:00.000Z');
+      vi.setSystemTime(new Date(baseMs));
+      const harness = makeHarness({ signingKey });
+      await plantWithActivity(harness, 1, baseMs, { timeZoneIdentifier: 'America/Los_Angeles' });
+
+      // 100 minutes until stop: past the 90-minute track window.
+      const captured = await tick(harness, (t) => ({
+        forecastNextHour: {
+          minutes: Array.from({ length: 105 }, (_, i) => ({
+            startTime: new Date(t + i * 60_000).toISOString(),
+            precipitationChance: i < 100 ? 0.9 : 0,
+            precipitationIntensity: i < 100 ? 2 : 0,
+          })),
+          summary: [{ startTime: new Date(t).toISOString(), condition: 'rain' }],
+        },
+      }));
+
+      expect(captured.activityPushes).toHaveLength(1);
+      expect(captured.activityPushes[0].contentState.subBold).toBe('stops around 8:12 PM');
+      expect(captured.activityPushes[0].contentState.flagText).toBeNull();
+      expect(captured.activityPushes[0].contentState.flagPosition).toBeNull();
     } finally {
       vi.useRealTimers();
     }

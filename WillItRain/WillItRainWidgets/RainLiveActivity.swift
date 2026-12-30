@@ -36,7 +36,11 @@ struct RainLiveActivity: Widget {
                             isStale: context.isStale,
                             fallbackText: "Updating"
                         )
-                        SlimTrackView(state: context.state, showPhaseFlag: true)
+                        SlimTrackView(
+                            state: context.state,
+                            showPhaseFlag: true,
+                            isStale: context.isStale
+                        )
                     }
                     .padding(.horizontal, 4)
                     .padding(.top, 6)

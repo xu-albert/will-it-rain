@@ -149,10 +149,10 @@ final class LiveActivityServiceTests: XCTestCase {
 
     // MARK: - Stale date & background refresh cadence
 
-    func testStaleDateIsBoundedByCountdownTargetWhenSoonerThan45Minutes() throws {
+    func testStaleDateIsBoundedByCountdownTargetWithLeadBufferWhenSoonerThan45Minutes() throws {
         let s = try state(periods: [period(from: 10, to: 40, type: .rain)])
         let stale = LiveActivityService().makeStaleDate(now: now, state: s)
-        XCTAssertEqual(stale, minutes(10))
+        XCTAssertEqual(stale, minutes(10).addingTimeInterval(-LiveActivityService.staleLeadInterval))
     }
 
     func testStaleDateCapsAt45MinutesWhenCountdownTargetIsFurtherOut() throws {
@@ -194,7 +194,7 @@ final class LiveActivityServiceTests: XCTestCase {
         )
     }
 
-    func testSubTwoMinuteTargetsOmitCountdownToAvoidStaleDateFloorFreeze() throws {
+    func testShortTargetsBelowStaleFloorPlusLeadOmitCountdownToAvoidZeroFreeze() throws {
         let approachingSoon = try state(periods: [period(from: 1, to: 20, type: .rain)])
         XCTAssertNil(approachingSoon.countdownTarget)
         XCTAssertEqual(approachingSoon.heroText, "Soon")
@@ -205,9 +205,35 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(endingSoon.heroText, "Ending")
         XCTAssertEqual(endingSoon.phase, .stopping)
 
-        let twoMinutesOut = try state(periods: [period(from: 2, to: 20, type: .rain)])
-        XCTAssertEqual(twoMinutesOut.countdownTarget, minutes(2))
-        XCTAssertNil(twoMinutesOut.heroText)
-        XCTAssertEqual(twoMinutesOut.phase, .starting)
+        // 125 seconds sits inside the 120s OS staleDate floor + 15s lead buffer,
+        // so it must omit countdownTarget rather than risk a 0:00 race.
+        let insideBuffer = try state(periods: [
+            PrecipitationPeriod(
+                start: now.addingTimeInterval(125),
+                end: minutes(20),
+                type: .rain,
+                peakIntensity: .moderate
+            )
+        ])
+        XCTAssertNil(insideBuffer.countdownTarget)
+        XCTAssertEqual(insideBuffer.heroText, "Soon")
+
+        // 135 seconds (120s floor + 15s lead) keeps a live countdown whose staleDate
+        // lands at now + 120s (15s ahead of target expiry).
+        let atFloorPlusLead = try state(periods: [
+            PrecipitationPeriod(
+                start: now.addingTimeInterval(135),
+                end: minutes(20),
+                type: .rain,
+                peakIntensity: .moderate
+            )
+        ])
+        XCTAssertEqual(atFloorPlusLead.countdownTarget, now.addingTimeInterval(135))
+        XCTAssertNil(atFloorPlusLead.heroText)
+        XCTAssertEqual(atFloorPlusLead.phase, .starting)
+        XCTAssertEqual(
+            LiveActivityService().makeStaleDate(now: now, state: atFloorPlusLead),
+            now.addingTimeInterval(120)
+        )
     }
 }
