@@ -167,8 +167,6 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(unregisterCount, 0)
     }
 
-    // WIIR-28: foreground/background sync while disabled must skip starting or
-    // updating and immediately dismiss any lingering activity.
     func testSyncWhenLiveActivitiesDisabledSkipsStartAndSweepsActiveWithImmediateDismissal() async {
         let unregistered = expectation(description: "remote Live Activity unregistered")
         var startCount = 0
@@ -218,26 +216,26 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(unregisterCount, 0)
     }
 
-    // WIIR-28: explicit user opt-out must dismiss immediately and always invoke
-    // remote unregister (clearing any queued pendingActivityToken too).
+    @MainActor
     func testDisableAllEndsWithImmediateDismissalAndForcesRemoteUnregister() async {
         let unregistered = expectation(description: "forced remote Live Activity unregister")
+        var clearedPendingSynchronously = false
         var capturedPolicy: ActivityUIDismissalPolicy?
         let service = LiveActivityService(
             endActivities: { policy in
                 capturedPolicy = policy
                 return []
             },
+            clearPendingActivityToken: { clearedPendingSynchronously = true },
             unregisterRemoteActivity: { unregistered.fulfill() }
         )
 
         service.disableAll()
+        XCTAssertTrue(clearedPendingSynchronously)
         await fulfillment(of: [unregistered], timeout: 2)
         XCTAssertEqual(capturedPolicy, .immediate)
     }
 
-    // WIIR-28: turning Live Activities off in iOS Settings must prevent starts
-    // without overwriting the user's saved in-app preference.
     func testSyncWhenSystemActivitiesDisabledSkipsStartAndPreservesPreference() {
         var startCount = 0
         var endCount = 0
@@ -260,7 +258,6 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertTrue(settings.liveActivitiesEnabled)
     }
 
-    // WIIR-28: toggling back on with a loaded wet forecast resumes immediately.
     func testReEnablingLiveActivitiesResumesImmediatelyOnWetForecast() {
         var startedLocations: [String] = []
         let service = LiveActivityService(
@@ -280,7 +277,6 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertEqual(startedLocations, ["Testville"])
     }
 
-    // WIIR-28: a push token arriving after opt-out must not be registered.
     func testObservePushTokenSkipsRegistrationWhenOptedOut() async {
         var registeredTokens: [String] = []
         let service = LiveActivityService(
@@ -296,6 +292,42 @@ final class LiveActivityServiceTests: XCTestCase {
         try? await Task.sleep(for: .milliseconds(50))
 
         XCTAssertEqual(registeredTokens, [])
+    }
+
+    func testObservePushTokenRegistersHexTokenWhenEnabledAndWhenIgnoringOptOut() async {
+        let enabledRegistered = expectation(description: "enabled token registered")
+        var enabledTokens: [String] = []
+        let enabledService = LiveActivityService(
+            registerRemoteActivityToken: { token in
+                enabledTokens.append(token)
+                enabledRegistered.fulfill()
+            },
+            isLiveActivitiesEnabled: { true }
+        )
+        let enabledStream = AsyncStream<Data> { continuation in
+            continuation.yield(Data([0xde, 0xad, 0xbe, 0xef]))
+            continuation.finish()
+        }
+        enabledService.observePushToken(id: "activity-enabled", updates: enabledStream)
+        await fulfillment(of: [enabledRegistered], timeout: 2)
+        XCTAssertEqual(enabledTokens, ["deadbeef"])
+
+        let debugRegistered = expectation(description: "debug scenario token registered despite opt-out")
+        var debugTokens: [String] = []
+        let debugService = LiveActivityService(
+            registerRemoteActivityToken: { token in
+                debugTokens.append(token)
+                debugRegistered.fulfill()
+            },
+            isLiveActivitiesEnabled: { false }
+        )
+        let debugStream = AsyncStream<Data> { continuation in
+            continuation.yield(Data([0xca, 0xfe, 0xba, 0xbe]))
+            continuation.finish()
+        }
+        debugService.observePushToken(id: "activity-debug", updates: debugStream, ignoreUserOptOut: true)
+        await fulfillment(of: [debugRegistered], timeout: 2)
+        XCTAssertEqual(debugTokens, ["cafebabe"])
     }
 
     // MARK: - Stale date & background refresh cadence

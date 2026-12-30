@@ -35,7 +35,12 @@ struct WillItRainApp: App {
                     : nil
                 BackgroundRefresh.schedule(after: BackgroundRefresh.backgroundInterval(countdownTarget: target))
             case .active:
-                if !NotificationSettings().liveActivitiesEnabled {
+                #if DEBUG
+                let isDebugScenario = CommandLine.arguments.contains("-liveActivityScenario")
+                #else
+                let isDebugScenario = false
+                #endif
+                if !isDebugScenario && !NotificationSettings().liveActivitiesEnabled {
                     LiveActivityService.shared.endAll(dismissalPolicy: .immediate)
                 }
                 Task { await PushRegistrationService.shared.replayPendingRegistration() }
@@ -73,7 +78,9 @@ struct WillItRainApp: App {
                 LiveActivityService.shared.sync(forecast: forecast, settings: settings)
 
                 let nextInterval = forecast.nextPollInterval(leadTimeMinutes: settings.leadTime)
-                let activeTarget = Activity<RainActivityAttributes>.activities.first?.content.state.countdownTarget
+                let activeTarget = settings.liveActivitiesEnabled
+                    ? Activity<RainActivityAttributes>.activities.first?.content.state.countdownTarget
+                    : nil
                 let refreshInterval = BackgroundRefresh.backgroundInterval(
                     defaultInterval: nextInterval,
                     countdownTarget: activeTarget

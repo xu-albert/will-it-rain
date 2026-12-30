@@ -28,6 +28,7 @@ final class SettingsViewTests: XCTestCase {
     private func renderAndOCR(
         settings: NotificationSettings,
         systemEnabled: Bool,
+        size: CGSize = CGSize(width: 393, height: 760),
         evidenceFilename: String
     ) async throws -> [String] {
         let view = SettingsView(
@@ -36,7 +37,6 @@ final class SettingsViewTests: XCTestCase {
             observeSystemLiveActivities: false
         )
         let controller = UIHostingController(rootView: view)
-        let size = CGSize(width: 393, height: 760)
         let window: UIWindow
         if let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first {
             window = UIWindow(windowScene: scene)
@@ -81,8 +81,6 @@ final class SettingsViewTests: XCTestCase {
         return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
     }
 
-    // WIIR-28: when iOS Live Activities are enabled, Settings displays the in-app
-    // Live Activities toggle and honest footer explaining both surfaces and alerts.
     func testSettingsViewShowsInAppToggleWhenSystemLiveActivitiesAreEnabled() async throws {
         let settings = NotificationSettings(defaults: defaults)
         let lines = try await renderAndOCR(
@@ -97,10 +95,17 @@ final class SettingsViewTests: XCTestCase {
         XCTAssertTrue(joined.contains("regular rain notifications stay on"), "Expected alert reassurance, got: \(lines)")
         XCTAssertFalse(joined.contains("Off in iOS"), "System-on state must not show Off in iOS, got: \(lines)")
         XCTAssertTrue(settings.liveActivitiesEnabled)
+
+        let mediumLines = try await renderAndOCR(
+            settings: settings,
+            systemEnabled: true,
+            size: CGSize(width: 393, height: 440),
+            evidenceFilename: "settings-after-system-on-medium.png"
+        )
+        let mediumJoined = mediumLines.joined(separator: " ")
+        XCTAssertTrue(mediumJoined.contains("Live Activities"), "Live Activities section must be visible at medium detent, got: \(mediumLines)")
     }
 
-    // WIIR-28: when iOS Live Activities are disabled, Settings shows the Off in iOS
-    // shortcut row without overwriting the saved in-app preference.
     func testSettingsViewShowsOffInIOSRowWithoutOverwritingPreferenceWhenSystemDisabled() async throws {
         let settings = NotificationSettings(defaults: defaults)
         XCTAssertTrue(settings.liveActivitiesEnabled)

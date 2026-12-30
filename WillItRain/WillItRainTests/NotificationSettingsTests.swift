@@ -196,8 +196,7 @@ final class NotificationSettingsTests: XCTestCase {
         XCTAssertEqual(remote.timeZoneIdentifier, "America/Los_Angeles")
     }
 
-    // WIIR-28: toggling the in-app Live Activities switch must stay local-only
-    // and never mutate RemoteAlertSettings (which would trigger POST /register).
+    // Toggling Live Activities must stay local-only so it never triggers POST /register.
     func testLiveActivitiesToggleDoesNotAlterRemoteAlertSettings() {
         var calendar = Calendar(identifier: .gregorian)
         let timeZone = TimeZone(identifier: "America/Los_Angeles")!

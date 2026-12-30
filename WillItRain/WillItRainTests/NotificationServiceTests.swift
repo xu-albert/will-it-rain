@@ -537,8 +537,6 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertEqual(settings.lastRainEndTime, longAgo, "Nothing is recorded during quiet hours")
     }
 
-    // WIIR-28: turning off Live Activities must not affect ordinary rain start,
-    // rain end, or rain resume notifications.
     func testOrdinaryRainNotificationsStillDeliverWhenLiveActivitiesAreOff() {
         settings.liveActivitiesEnabled = false
         settings.leadTime = 20

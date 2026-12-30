@@ -23,18 +23,20 @@ final class LiveActivityService {
     private let areActivitiesEnabled: () -> Bool
     private let endActivities: (ActivityUIDismissalPolicy) -> [String]
     private let startOrUpdateActivityOverride: ((String, ActivityContent<RainActivityAttributes.ContentState>) -> Void)?
+    private let clearPendingActivityToken: @MainActor () -> Void
     private let unregisterRemoteActivity: @MainActor () async -> Void
     private let registerRemoteActivityToken: @MainActor (String) async -> Void
-    private let isLiveActivitiesEnabled: () -> Bool
+    private let isLiveActivitiesEnabled: @MainActor () -> Bool
     private let now: () -> Date
 
     init(
         areActivitiesEnabled: (() -> Bool)? = nil,
         endActivities: ((ActivityUIDismissalPolicy) -> [String])? = nil,
         startOrUpdateActivity: ((String, ActivityContent<RainActivityAttributes.ContentState>) -> Void)? = nil,
+        clearPendingActivityToken: (@MainActor () -> Void)? = nil,
         unregisterRemoteActivity: (@MainActor () async -> Void)? = nil,
         registerRemoteActivityToken: (@MainActor (String) async -> Void)? = nil,
-        isLiveActivitiesEnabled: (() -> Bool)? = nil,
+        isLiveActivitiesEnabled: (@MainActor () -> Bool)? = nil,
         now: @escaping () -> Date = Date.init
     ) {
         self.areActivitiesEnabled = areActivitiesEnabled ?? {
@@ -48,6 +50,9 @@ final class LiveActivityService {
             return activities.map(\.id)
         }
         self.startOrUpdateActivityOverride = startOrUpdateActivity
+        self.clearPendingActivityToken = clearPendingActivityToken ?? {
+            PushRegistrationService.shared.clearPendingActivityToken()
+        }
         self.unregisterRemoteActivity = unregisterRemoteActivity ?? {
             await PushRegistrationService.shared.unregisterLiveActivity()
         }
@@ -128,11 +133,13 @@ final class LiveActivityService {
         Task { await unregisterRemoteActivity() }
     }
 
-    /// Explicit user opt-out: immediately dismisses any Dynamic Island and Lock
-    /// Screen cards, cancels token observers, clears any queued activity token,
-    /// and unregisters `activity:<token>` on the Worker without touching
-    /// ordinary rain alerts.
+    /// Explicit user opt-out: synchronously clears any queued activity token,
+    /// immediately dismisses Dynamic Island and Lock Screen cards, cancels
+    /// token observers, and unregisters `activity:<token>` on the Worker
+    /// without touching ordinary rain alerts.
+    @MainActor
     func disableAll() {
+        clearPendingActivityToken()
         endAll(dismissalPolicy: .immediate, forceUnregister: true)
     }
 
@@ -143,16 +150,20 @@ final class LiveActivityService {
         for activity: Activity<RainActivityAttributes>,
         ignoreUserOptOut: Bool = false
     ) {
-        tokenObservers[activity.id]?.cancel()
-        tokenObservers[activity.id] = Task { [isLiveActivitiesEnabled, registerRemoteActivityToken] in
-            for await tokenData in activity.pushTokenUpdates {
-                guard !Task.isCancelled else { return }
-                guard ignoreUserOptOut || isLiveActivitiesEnabled() else { return }
-                let hex = tokenData.map { String(format: "%02x", $0) }.joined()
-                AppLogger.activity.info("Live Activity push token received")
-                await registerRemoteActivityToken(hex)
+        let updates = AsyncStream<Data> { continuation in
+            let forwarder = Task {
+                for await tokenData in activity.pushTokenUpdates {
+                    continuation.yield(tokenData)
+                }
+                continuation.finish()
             }
+            continuation.onTermination = { _ in forwarder.cancel() }
         }
+        observePushToken(
+            id: activity.id,
+            updates: updates,
+            ignoreUserOptOut: ignoreUserOptOut
+        )
     }
 
     func observePushToken(
@@ -161,7 +172,7 @@ final class LiveActivityService {
         ignoreUserOptOut: Bool = false
     ) {
         tokenObservers[id]?.cancel()
-        tokenObservers[id] = Task { [isLiveActivitiesEnabled, registerRemoteActivityToken] in
+        tokenObservers[id] = Task { @MainActor [isLiveActivitiesEnabled, registerRemoteActivityToken] in
             for await tokenData in updates {
                 guard !Task.isCancelled else { return }
                 guard ignoreUserOptOut || isLiveActivitiesEnabled() else { return }
