@@ -536,4 +536,29 @@ final class NotificationServiceTests: XCTestCase {
         XCTAssertNil(settings.pendingPrecipStart)
         XCTAssertEqual(settings.lastRainEndTime, longAgo, "Nothing is recorded during quiet hours")
     }
+
+    // WIIR-28: turning off Live Activities must not affect ordinary rain start,
+    // rain end, or rain resume notifications.
+    func testOrdinaryRainNotificationsStillDeliverWhenLiveActivitiesAreOff() {
+        settings.liveActivitiesEnabled = false
+        settings.leadTime = 20
+
+        // Rain starting
+        let rainAt15 = forecast([(15, 45)])
+        evaluate(rainAt15, at: t0)
+        evaluate(rainAt15, at: minutes(5))
+        XCTAssertEqual(identifiers, ["precip-start"])
+
+        // Rain ending
+        let endsAt50 = forecast([(15, 50)])
+        evaluate(endsAt50, at: minutes(25))
+        evaluate(endsAt50, at: minutes(30))
+        evaluate(endsAt50, at: minutes(45))
+        XCTAssertEqual(identifiers, ["precip-start", "precip-end"])
+
+        // Rain resuming within the hour of stopping
+        let resumed = forecast([(75, 100)])
+        evaluate(resumed, at: minutes(55))
+        XCTAssertEqual(identifiers, ["precip-start", "precip-end", "precip-resume"])
+    }
 }

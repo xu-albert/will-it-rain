@@ -30,9 +30,14 @@ struct WillItRainApp: App {
         .onChange(of: scenePhase) { _, newPhase in
             switch newPhase {
             case .background:
-                let target = Activity<RainActivityAttributes>.activities.first?.content.state.countdownTarget
+                let target = NotificationSettings().liveActivitiesEnabled
+                    ? Activity<RainActivityAttributes>.activities.first?.content.state.countdownTarget
+                    : nil
                 BackgroundRefresh.schedule(after: BackgroundRefresh.backgroundInterval(countdownTarget: target))
             case .active:
+                if !NotificationSettings().liveActivitiesEnabled {
+                    LiveActivityService.shared.endAll(dismissalPolicy: .immediate)
+                }
                 Task { await PushRegistrationService.shared.replayPendingRegistration() }
             default:
                 break

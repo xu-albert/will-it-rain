@@ -89,7 +89,7 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             if case .error(.locationDenied) = appState {
                 Task { await fetchWeather() }
-            } else if LiveActivityService.shared.hasExpiredOrStaleActivity() {
+            } else if settings.liveActivitiesEnabled && LiveActivityService.shared.hasExpiredOrStaleActivity() {
                 Task { await fetchWeather() }
             } else {
                 Task { await renewPushRegistration() }
@@ -115,9 +115,18 @@ struct ContentView: View {
                 await renewPushRegistration()
             }
         }
+        .onChange(of: settings.liveActivitiesEnabled) { _, isEnabled in
+            if isEnabled {
+                if case .loaded(let forecast) = appState {
+                    LiveActivityService.shared.sync(forecast: forecast, settings: settings)
+                }
+            } else {
+                LiveActivityService.shared.disableAll()
+            }
+        }
         .sheet(isPresented: $showSettings) {
             SettingsView(settings: settings)
-                .presentationDetents([.medium])
+                .presentationDetents([.medium, .large])
         }
         .alert("Get rain alerts everywhere?", isPresented: $showTravelLocationPrompt) {
             Button("Enable") {

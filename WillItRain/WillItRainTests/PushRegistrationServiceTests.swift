@@ -741,5 +741,13 @@ final class PushRegistrationServiceTests: XCTestCase {
         _ = await service.registerLocation(lat: 37.35, lon: -122.05, leadTimeMinutes: 20)
 
         XCTAssertEqual(requestedPaths, ["/unregister-activity", "/register"])
+        XCTAssertTrue(service.isRemoteRegistrationActive,
+                      "Unregistering Live Activity must not disable ordinary remote rain alerts")
+
+        // Calling unregisterLiveActivity() after remote alerts are already active
+        // must also leave isRemoteRegistrationActive untouched.
+        await service.unregisterLiveActivity()
+        XCTAssertTrue(service.isRemoteRegistrationActive)
+        XCTAssertEqual(requestedPaths, ["/unregister-activity", "/register", "/unregister-activity"])
     }
 }

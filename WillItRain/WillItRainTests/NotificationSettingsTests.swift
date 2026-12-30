@@ -29,6 +29,9 @@ final class NotificationSettingsTests: XCTestCase {
         XCTAssertTrue(settings.rainEndEnabled)
         XCTAssertEqual(settings.chartHours, 12)
         XCTAssertFalse(settings.useCelsius)
+        XCTAssertTrue(settings.liveActivitiesEnabled)
+        XCTAssertNil(defaults.object(forKey: "liveActivitiesEnabled"),
+                     "Default liveActivitiesEnabled must not be written until the user changes it")
         XCTAssertNil(settings.lastNotifiedPrecipStart)
         XCTAssertNil(settings.lastNotifiedPrecipEnd)
         XCTAssertNil(settings.pendingPrecipStart)
@@ -50,6 +53,7 @@ final class NotificationSettingsTests: XCTestCase {
         first.rainEndEnabled = false
         first.chartHours = 6
         first.useCelsius = true
+        first.liveActivitiesEnabled = false
         first.quietHoursStart = stamp
         first.quietHoursEnd = stamp.addingTimeInterval(3600)
         first.lastNotifiedPrecipStart = stamp.addingTimeInterval(60)
@@ -66,6 +70,10 @@ final class NotificationSettingsTests: XCTestCase {
         XCTAssertFalse(second.rainEndEnabled)
         XCTAssertEqual(second.chartHours, 6)
         XCTAssertTrue(second.useCelsius)
+        XCTAssertFalse(second.liveActivitiesEnabled)
+
+        second.liveActivitiesEnabled = true
+        XCTAssertTrue(NotificationSettings(defaults: defaults).liveActivitiesEnabled)
         XCTAssertEqual(second.quietHoursStart, stamp)
         XCTAssertEqual(second.quietHoursEnd, stamp.addingTimeInterval(3600))
         XCTAssertEqual(second.lastNotifiedPrecipStart, stamp.addingTimeInterval(60))
@@ -186,5 +194,23 @@ final class NotificationSettingsTests: XCTestCase {
         XCTAssertEqual(remote.quietHoursStartMinutes, 21 * 60 + 30)
         XCTAssertEqual(remote.quietHoursEndMinutes, 6 * 60 + 15)
         XCTAssertEqual(remote.timeZoneIdentifier, "America/Los_Angeles")
+    }
+
+    // WIIR-28: toggling the in-app Live Activities switch must stay local-only
+    // and never mutate RemoteAlertSettings (which would trigger POST /register).
+    func testLiveActivitiesToggleDoesNotAlterRemoteAlertSettings() {
+        var calendar = Calendar(identifier: .gregorian)
+        let timeZone = TimeZone(identifier: "America/Los_Angeles")!
+        calendar.timeZone = timeZone
+        let settings = NotificationSettings(defaults: defaults)
+
+        let before = RemoteAlertSettings(settings: settings, calendar: calendar, timeZone: timeZone)
+        settings.liveActivitiesEnabled = false
+        let whileOff = RemoteAlertSettings(settings: settings, calendar: calendar, timeZone: timeZone)
+        settings.liveActivitiesEnabled = true
+        let backOn = RemoteAlertSettings(settings: settings, calendar: calendar, timeZone: timeZone)
+
+        XCTAssertEqual(before, whileOff)
+        XCTAssertEqual(before, backOn)
     }
 }

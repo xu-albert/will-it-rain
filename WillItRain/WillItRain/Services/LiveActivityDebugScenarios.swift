@@ -190,7 +190,7 @@ extension LiveActivityService {
                 content: content,
                 pushType: .token
             )
-            LiveActivityService.shared.observePushToken(for: activity)
+            LiveActivityService.shared.observePushToken(for: activity, ignoreUserOptOut: true)
             AppLogger.activity.debug("Started debug scenario \(scenario.rawValue): \(activity.id)")
             // scripts/test-live-activity.sh verifies startup via `simctl launch --console-pty` stdout.
             print("[LiveActivity][Debug] Started scenario \(scenario.rawValue): \(activity.id)")

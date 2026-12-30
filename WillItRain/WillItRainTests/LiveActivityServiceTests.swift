@@ -1,3 +1,4 @@
+import ActivityKit
 import XCTest
 @testable import WillItRain
 
@@ -122,29 +123,179 @@ final class LiveActivityServiceTests: XCTestCase {
         XCTAssertTrue(states.allSatisfy { $0.precip != nil && $0.phase != nil })
     }
 
-    // MARK: - Teardown
+    // MARK: - Teardown & Live Activities opt-out
+
+    private func makeSettings(liveActivitiesEnabled: Bool = true) -> NotificationSettings {
+        let suiteName = "LiveActivityServiceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName)!
+        defaults.removePersistentDomain(forName: suiteName)
+        addTeardownBlock {
+            defaults.removePersistentDomain(forName: suiteName)
+        }
+        let settings = NotificationSettings(defaults: defaults)
+        if !liveActivitiesEnabled {
+            settings.liveActivitiesEnabled = false
+        }
+        return settings
+    }
 
     func testEndAllUnregistersRemoteLiveActivityWhenActivitiesAreEnded() async {
         let unregistered = expectation(description: "remote Live Activity unregistered")
+        var capturedPolicy: ActivityUIDismissalPolicy?
         let service = LiveActivityService(
-            endActivities: { ["activity-1"] },
+            endActivities: { policy in
+                capturedPolicy = policy
+                return ["activity-1"]
+            },
             unregisterRemoteActivity: { unregistered.fulfill() }
         )
 
         service.endAll()
         await fulfillment(of: [unregistered], timeout: 2)
+        XCTAssertEqual(capturedPolicy, .default)
     }
 
     func testEndAllSkipsRemoteUnregisterWhenNoActivitiesAreRunning() async {
         var unregisterCount = 0
         let service = LiveActivityService(
-            endActivities: { [] },
+            endActivities: { _ in [] },
             unregisterRemoteActivity: { unregisterCount += 1 }
         )
 
         service.endAll()
         await Task.yield()
         XCTAssertEqual(unregisterCount, 0)
+    }
+
+    // WIIR-28: foreground/background sync while disabled must skip starting or
+    // updating and immediately dismiss any lingering activity.
+    func testSyncWhenLiveActivitiesDisabledSkipsStartAndSweepsActiveWithImmediateDismissal() async {
+        let unregistered = expectation(description: "remote Live Activity unregistered")
+        var startCount = 0
+        var capturedPolicy: ActivityUIDismissalPolicy?
+        let service = LiveActivityService(
+            areActivitiesEnabled: { true },
+            endActivities: { policy in
+                capturedPolicy = policy
+                return ["activity-1"]
+            },
+            startOrUpdateActivity: { _, _ in startCount += 1 },
+            unregisterRemoteActivity: { unregistered.fulfill() },
+            now: { self.now }
+        )
+        let settings = makeSettings(liveActivitiesEnabled: false)
+        let wetForecast = forecast(periods: [period(from: 15, to: 45, type: .rain)])
+
+        service.sync(forecast: wetForecast, settings: settings)
+        await fulfillment(of: [unregistered], timeout: 2)
+
+        XCTAssertEqual(startCount, 0)
+        XCTAssertEqual(capturedPolicy, .immediate)
+    }
+
+    func testSyncWhenLiveActivitiesDisabledSkipsRemoteUnregisterWhenNoActivitiesAreRunning() async {
+        var startCount = 0
+        var unregisterCount = 0
+        var capturedPolicy: ActivityUIDismissalPolicy?
+        let service = LiveActivityService(
+            areActivitiesEnabled: { true },
+            endActivities: { policy in
+                capturedPolicy = policy
+                return []
+            },
+            startOrUpdateActivity: { _, _ in startCount += 1 },
+            unregisterRemoteActivity: { unregisterCount += 1 },
+            now: { self.now }
+        )
+        let settings = makeSettings(liveActivitiesEnabled: false)
+        let wetForecast = forecast(periods: [period(from: 15, to: 45, type: .rain)])
+
+        service.sync(forecast: wetForecast, settings: settings)
+        await Task.yield()
+
+        XCTAssertEqual(startCount, 0)
+        XCTAssertEqual(capturedPolicy, .immediate)
+        XCTAssertEqual(unregisterCount, 0)
+    }
+
+    // WIIR-28: explicit user opt-out must dismiss immediately and always invoke
+    // remote unregister (clearing any queued pendingActivityToken too).
+    func testDisableAllEndsWithImmediateDismissalAndForcesRemoteUnregister() async {
+        let unregistered = expectation(description: "forced remote Live Activity unregister")
+        var capturedPolicy: ActivityUIDismissalPolicy?
+        let service = LiveActivityService(
+            endActivities: { policy in
+                capturedPolicy = policy
+                return []
+            },
+            unregisterRemoteActivity: { unregistered.fulfill() }
+        )
+
+        service.disableAll()
+        await fulfillment(of: [unregistered], timeout: 2)
+        XCTAssertEqual(capturedPolicy, .immediate)
+    }
+
+    // WIIR-28: turning Live Activities off in iOS Settings must prevent starts
+    // without overwriting the user's saved in-app preference.
+    func testSyncWhenSystemActivitiesDisabledSkipsStartAndPreservesPreference() {
+        var startCount = 0
+        var endCount = 0
+        let service = LiveActivityService(
+            areActivitiesEnabled: { false },
+            endActivities: { _ in
+                endCount += 1
+                return []
+            },
+            startOrUpdateActivity: { _, _ in startCount += 1 },
+            now: { self.now }
+        )
+        let settings = makeSettings(liveActivitiesEnabled: true)
+        let wetForecast = forecast(periods: [period(from: 15, to: 45, type: .rain)])
+
+        service.sync(forecast: wetForecast, settings: settings)
+
+        XCTAssertEqual(startCount, 0)
+        XCTAssertEqual(endCount, 0)
+        XCTAssertTrue(settings.liveActivitiesEnabled)
+    }
+
+    // WIIR-28: toggling back on with a loaded wet forecast resumes immediately.
+    func testReEnablingLiveActivitiesResumesImmediatelyOnWetForecast() {
+        var startedLocations: [String] = []
+        let service = LiveActivityService(
+            areActivitiesEnabled: { true },
+            endActivities: { _ in [] },
+            startOrUpdateActivity: { location, _ in startedLocations.append(location) },
+            now: { self.now }
+        )
+        let settings = makeSettings(liveActivitiesEnabled: false)
+        let wetForecast = forecast(periods: [period(from: 15, to: 45, type: .rain)])
+
+        service.sync(forecast: wetForecast, settings: settings)
+        XCTAssertEqual(startedLocations, [])
+
+        settings.liveActivitiesEnabled = true
+        service.sync(forecast: wetForecast, settings: settings)
+        XCTAssertEqual(startedLocations, ["Testville"])
+    }
+
+    // WIIR-28: a push token arriving after opt-out must not be registered.
+    func testObservePushTokenSkipsRegistrationWhenOptedOut() async {
+        var registeredTokens: [String] = []
+        let service = LiveActivityService(
+            registerRemoteActivityToken: { registeredTokens.append($0) },
+            isLiveActivitiesEnabled: { false }
+        )
+        let stream = AsyncStream<Data> { continuation in
+            continuation.yield(Data([0xde, 0xad, 0xbe, 0xef]))
+            continuation.finish()
+        }
+
+        service.observePushToken(id: "activity-optout", updates: stream)
+        try? await Task.sleep(for: .milliseconds(50))
+
+        XCTAssertEqual(registeredTokens, [])
     }
 
     // MARK: - Stale date & background refresh cadence
