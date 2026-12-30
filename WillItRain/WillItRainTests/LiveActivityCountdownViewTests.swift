@@ -438,6 +438,129 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         XCTAssertTrue(legacyExpanded.contains { $0.contains("Rain stops in") }, "Legacy BX Expanded must infer Rain stops in, got: \(legacyExpanded)")
     }
 
+    private struct LockScreenSurface: View {
+        let state: RainActivityAttributes.ContentState
+        let isStale: Bool
+
+        var body: some View {
+            ZStack {
+                Color(red: 0.08, green: 0.08, blue: 0.12)
+                LockScreenActivityView(state: state, isStale: isStale)
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                    .padding(16)
+            }
+            .frame(width: 393, height: 185)
+            .preferredColorScheme(.dark)
+        }
+    }
+
+    private func saveLockScreenEvidence(state: RainActivityAttributes.ContentState, isStale: Bool, name: String) async throws {
+        guard let dir = ProcessInfo.processInfo.environment["WIIR_EVIDENCE_DIR"], !dir.isEmpty else { return }
+        let (window, controller) = mount(LockScreenSurface(state: state, isStale: isStale), size: CGSize(width: 393, height: 185))
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(250))
+        maybeSaveEvidence(snapshot(controller.view), name: name)
+    }
+
+    func testLockScreenStaleAndExpiredHideCountdownAndContradictorySubtitle() async throws {
+        // Stale State B carrying legacy Worker relative copy must show Updating
+        // and Checking latest forecast without duplicating Raining now or keeping
+        // the stale "stops in about 78 min" subtitle.
+        let staleState = makeState(
+            statusText: "Raining now",
+            countdownTarget: Date().addingTimeInterval(33 * 60),
+            heroText: nil,
+            subBold: "stops in about 78 min",
+            subRest: "Raining · ",
+            boldFirst: false,
+            rightText: "",
+            flagText: "7:50 PM",
+            flagPosition: 78.0 / 90.0,
+            precip: .rain,
+            phase: .stopping
+        )
+        let staleLines = try await ocr(
+            LockScreenSurface(state: staleState, isStale: true),
+            size: CGSize(width: 393, height: 185),
+            delayMs: 250
+        )
+        try await saveLockScreenEvidence(state: staleState, isStale: true, name: "after-lockscreen-stale.png")
+
+        XCTAssertTrue(staleLines.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Stale Lock Screen must show Updating, got: \(staleLines)")
+        XCTAssertTrue(staleLines.contains { $0.localizedCaseInsensitiveContains("Checking latest forecast") }, "Stale Lock Screen must replace outdated subtitle, got: \(staleLines)")
+        XCTAssertFalse(staleLines.contains { $0.contains("0:00") || $0.contains(":") }, "Stale Lock Screen must hide timer and stale time flag, got: \(staleLines)")
+        XCTAssertFalse(staleLines.contains { $0.localizedCaseInsensitiveContains("stops in about") }, "Stale Lock Screen must not show outdated relative stop copy, got: \(staleLines)")
+        XCTAssertEqual(
+            staleLines.filter { $0.localizedCaseInsensitiveContains("Raining now") }.count,
+            1,
+            "Stale Lock Screen must not duplicate Raining now in header and hero, got: \(staleLines)"
+        )
+
+        // Elapsed countdownTarget rendered before isStale flips must also avoid 0:00
+        // and outdated stop copy.
+        let expiredState = makeState(
+            statusText: "Raining now",
+            countdownTarget: Date().addingTimeInterval(-10),
+            heroText: nil,
+            subBold: "stops around 7:50 PM",
+            subRest: "Raining · ",
+            boldFirst: false,
+            rightText: "",
+            flagText: "7:50 PM",
+            flagPosition: 78.0 / 90.0,
+            precip: .rain,
+            phase: .stopping
+        )
+        let expiredLines = try await ocr(
+            LockScreenSurface(state: expiredState, isStale: false),
+            size: CGSize(width: 393, height: 185),
+            delayMs: 250
+        )
+        try await saveLockScreenEvidence(state: expiredState, isStale: false, name: "after-lockscreen-expired.png")
+
+        XCTAssertTrue(expiredLines.contains { $0.localizedCaseInsensitiveContains("Updating") }, "Expired Lock Screen must show Updating, got: \(expiredLines)")
+        XCTAssertTrue(expiredLines.contains { $0.localizedCaseInsensitiveContains("Checking latest forecast") }, "Expired Lock Screen must replace outdated subtitle, got: \(expiredLines)")
+        XCTAssertFalse(expiredLines.contains { $0.contains("0:00") }, "Expired Lock Screen must not show 0:00, got: \(expiredLines)")
+        XCTAssertFalse(expiredLines.contains { $0.localizedCaseInsensitiveContains("stops around") }, "Expired Lock Screen must not show outdated stop time, got: \(expiredLines)")
+        XCTAssertEqual(
+            expiredLines.filter { $0.localizedCaseInsensitiveContains("Raining now") }.count,
+            1,
+            "Expired Lock Screen must not duplicate Raining now, got: \(expiredLines)"
+        )
+    }
+
+    func testLockScreenFreshWorkerPayloadRendersCountdownAndAbsoluteStopTime() async throws {
+        let freshState = RainActivityAttributes.ContentState(
+            statusText: "Raining now",
+            countdownTarget: Date().addingTimeInterval(78 * 60 + 10),
+            heroText: nil,
+            subBold: "stops around 7:50 PM",
+            subRest: "Raining · ",
+            boldFirst: false,
+            rightText: "",
+            segments: [.init(start: 0, end: 78.0 / 90.0)],
+            windowMinutes: 90,
+            midLabel: "+45 min",
+            endLabel: "+90 min",
+            flagText: "7:50 PM",
+            flagPosition: 78.0 / 90.0,
+            precip: .rain,
+            phase: .stopping
+        )
+        let lines = try await ocr(
+            LockScreenSurface(state: freshState, isStale: false),
+            size: CGSize(width: 393, height: 185),
+            delayMs: 250
+        )
+        try await saveLockScreenEvidence(state: freshState, isStale: false, name: "after-lockscreen-fresh.png")
+
+        XCTAssertTrue(lines.contains { $0.contains("78:") || $0.contains("77:") }, "Fresh Lock Screen should render 78-minute MM:SS countdown, got: \(lines)")
+        XCTAssertTrue(lines.contains { $0.localizedCaseInsensitiveContains("min") }, "Fresh Lock Screen should render min unit, got: \(lines)")
+        XCTAssertTrue(lines.contains { $0.localizedCaseInsensitiveContains("stops around 7:50 PM") }, "Fresh Lock Screen should show absolute local stop time, got: \(lines)")
+        XCTAssertFalse(lines.contains { $0.contains("0:00") }, "Fresh Lock Screen must not show 0:00, got: \(lines)")
+        XCTAssertFalse(lines.contains { $0.localizedCaseInsensitiveContains("stops in about") }, "Fresh Lock Screen must not show drifting relative minutes, got: \(lines)")
+    }
+
     func testSubTwoMinuteSoonEndingAndNonCountdownStatesRenderOnEverySurface() async throws {
         // Sub-2-minute Soon
         let soonState = makeState(statusText: "Rain incoming", countdownTarget: nil, heroText: "Soon", precip: .rain, phase: .starting)

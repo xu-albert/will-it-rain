@@ -25,6 +25,7 @@ import {
   encodeActivityDate,
   intensityFromMmPerHr,
   LIVE_ACTIVITY_PRIORITY,
+  STALE_LEAD_SECONDS,
 } from './apns';
 import {
   asBoolean,
@@ -120,6 +121,22 @@ export function isInQuietHours(device: DeviceRegistration, at: Date): boolean {
   const localMinutes = hour * 60 + minute;
   if (start <= end) return localMinutes >= start && localMinutes < end;
   return localMinutes >= start || localMinutes < end;
+}
+
+/** Format a Date as a short local clock time ("7:50 PM") in the device's time zone. */
+function formatLocalShortTime(date: Date, timeZone?: string): string | null {
+  if (!timeZone) return null;
+  try {
+    return new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hour: 'numeric',
+      minute: '2-digit',
+    })
+      .format(date)
+      .replace(/[\u202f\u00a0]/g, ' ');
+  } catch {
+    return null;
+  }
 }
 
 // WeatherKit condition strings that should render with the wintry treatment.
@@ -691,7 +708,9 @@ export default {
           // iOS `liveactivitiesd` enforces a 120-second minimum floor on `stale-date`,
           // so fresh updates with less than 2 minutes remaining cannot be marked
           // stale at 0:00 and omit `countdownTarget` instead.
-          const MIN_LIVE_COUNTDOWN_MS = 120_000;
+          // 120s OS staleDate floor + STALE_LEAD_SECONDS lead buffer so staleDate
+          // always fires ahead of countdownTarget expiry.
+          const MIN_LIVE_COUNTDOWN_MS = (120 + STALE_LEAD_SECONDS) * 1000;
           const upcomingRainStart = !rainingNow
             ? minutes.find((m) => new Date(m.startTime).getTime() + 60_000 > now && isWet(m))
             : undefined;
@@ -1071,6 +1090,10 @@ export default {
                 try {
                   const segments = computeSegments(minutes, isWet, now, ACTIVITY_WINDOW_MINUTES);
                   const canLiveCountdownEnd = rainEndMs !== undefined && rainEndMs - now >= MIN_LIVE_COUNTDOWN_MS;
+                  const stopTimeLabel =
+                    canLiveCountdownEnd && rainEndMs !== undefined
+                      ? formatLocalShortTime(new Date(rainEndMs), device.timeZoneIdentifier)
+                      : null;
                   const baseState = {
                     statusText: copy.fallingNow,
                     subRest: copy.fallingVerb,
@@ -1080,8 +1103,8 @@ export default {
                     windowMinutes: ACTIVITY_WINDOW_MINUTES,
                     midLabel: '+45 min',
                     endLabel: '+90 min',
-                    flagText: null,
-                    flagPosition: null,
+                    flagText: stopTimeLabel,
+                    flagPosition: stopTimeLabel ? (segments[0]?.end ?? null) : null,
                     precip,
                   };
                   const contentState: LiveActivityContentState =
@@ -1098,14 +1121,14 @@ export default {
                             ...baseState,
                             countdownTarget: encodeActivityDate(new Date(rainEndMs)),
                             heroText: null,
-                            subBold: `stops in about ${Math.max(1, minutesUntilEnd ?? 1)} min`,
+                            subBold: stopTimeLabel ? `stops around ${stopTimeLabel}` : 'break ahead',
                             phase: 'stopping',
                           }
                         : {
                             ...baseState,
                             countdownTarget: null,
                             heroText: 'Ending',
-                            subBold: 'stops in under 2 min',
+                            subBold: 'stopping soon',
                             phase: 'stopping',
                           };
                   await sendLiveActivityUpdate(activityToken, contentState, env, {

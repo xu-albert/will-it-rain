@@ -850,7 +850,7 @@ describe('Live Activity updates where WeatherKit has no minute forecast', () => 
       // Ten to eleven: still raining, ten minutes left on the countdown.
       const tenTo = await tick(harness, hourly);
       expect(tenTo.activities).toEqual([
-        { token: fakeToken(2), event: 'update', statusText: 'Raining now', subBold: 'stops in about 10 min' },
+        { token: fakeToken(2), event: 'update', statusText: 'Raining now', subBold: 'break ahead' },
       ]);
       expect(alerted(tenTo.alerts)).toEqual([fakeToken(1)]);
       expect(tenTo.alerts[0].title).toBe('Rain ending soon');

@@ -11,10 +11,13 @@ final class LiveActivityService {
     private let showLeadMinutes = 60
     /// How far ahead the track can look.
     private let horizonMinutes = 240
+    /// Lead time before `countdownTarget` at which `staleDate` fires so
+    /// `liveactivitiesd` and `chronod` swap out the live timer before it hits 0:00.
+    static let staleLeadInterval: TimeInterval = 15
     /// Minimum remaining time for a fresh `countdownTarget`: iOS `liveactivitiesd`
-    /// clamps `staleDate` to a 120-second floor, so targets shorter than 2 minutes
-    /// cannot be marked stale at expiry and would clamp at 0:00.
-    static let minimumLiveCountdownInterval: TimeInterval = 120
+    /// clamps `staleDate` to a 120-second floor, so targets shorter than 120s +
+    /// `staleLeadInterval` cannot fire stale ahead of 0:00.
+    static let minimumLiveCountdownInterval: TimeInterval = 120 + staleLeadInterval
 
     private var tokenObservers: [String: Task<Void, Never>] = [:]
     private let endActivities: () -> [String]
@@ -107,7 +110,7 @@ final class LiveActivityService {
         guard let target = state.countdownTarget else {
             return defaultStale
         }
-        return min(max(target, now), defaultStale)
+        return min(max(target.addingTimeInterval(-Self.staleLeadInterval), now), defaultStale)
     }
 
     func hasExpiredOrStaleActivity(now: Date = Date()) -> Bool {
