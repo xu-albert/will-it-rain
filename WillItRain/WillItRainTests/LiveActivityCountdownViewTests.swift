@@ -558,7 +558,7 @@ final class LiveActivityCountdownViewTests: XCTestCase {
             "midLabel": "+45 min",
             "endLabel": "+90 min",
             "flagText": "7:50 PM",
-            "flagPosition": 1.0,
+            "flagPosition": 78.0 / 90.0,
             "precip": "rain",
             "phase": "stopping",
         ]
@@ -578,9 +578,39 @@ final class LiveActivityCountdownViewTests: XCTestCase {
         XCTAssertGreaterThanOrEqual(
             lines.filter { $0.contains("7:50 PM") }.count,
             2,
-            "Edge-positioned 12-hour Lock Screen flag must render unclipped beside subtitle, got: \(lines)"
+            "Lock Screen stop flag must render unclipped beside subtitle, got: \(lines)"
         )
         XCTAssertFalse(lines.contains { $0.contains("0:00") }, "Fresh Lock Screen must not show 0:00, got: \(lines)")
+
+        // Separate OCR pass for a full-window (90-minute) bar with a wide 12-hour
+        // flag pinned at the right edge (1.0), without overwriting after-lockscreen-fresh.png.
+        let edgeState = RainActivityAttributes.ContentState(
+            statusText: "Raining now",
+            countdownTarget: Date().addingTimeInterval(89 * 60 + 40),
+            heroText: nil,
+            subBold: "stops around 12:45 PM",
+            subRest: "Raining · ",
+            boldFirst: false,
+            rightText: "",
+            segments: [.init(start: 0, end: 1.0)],
+            windowMinutes: 90,
+            midLabel: "+45 min",
+            endLabel: "+90 min",
+            flagText: "12:45 PM",
+            flagPosition: 1.0,
+            precip: .rain,
+            phase: .stopping
+        )
+        let edgeLines = try await ocr(
+            LockScreenSurface(state: edgeState, isStale: false),
+            size: CGSize(width: 393, height: 185),
+            delayMs: 250
+        )
+        XCTAssertGreaterThanOrEqual(
+            edgeLines.filter { $0.contains("12:45 PM") }.count,
+            2,
+            "Edge-positioned 12-hour Lock Screen flag must render unclipped, got: \(edgeLines)"
+        )
     }
 
     func testSubTwoMinuteSoonEndingAndNonCountdownStatesRenderOnEverySurface() async throws {
