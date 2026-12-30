@@ -28,6 +28,11 @@ class NotificationSettings: ObservableObject {
     @Published var useCelsius: Bool {
         didSet { defaults.set(useCelsius, forKey: "useCelsius") }
     }
+    /// Local-only Live Activities preference (outside `RemoteAlertSettings` so
+    /// toggling it never triggers a `POST /register` write or Worker KV churn).
+    @Published var liveActivitiesEnabled: Bool {
+        didSet { defaults.set(liveActivitiesEnabled, forKey: "liveActivitiesEnabled") }
+    }
 
     // State tracking for duplicate prevention
     @Published var lastNotifiedPrecipStart: Date? {
@@ -72,6 +77,7 @@ class NotificationSettings: ObservableObject {
         self.rainEndEnabled = d.object(forKey: "rainEndEnabled") as? Bool ?? true
         self.chartHours = d.object(forKey: "chartHours") as? Int ?? 12
         self.useCelsius = d.bool(forKey: "useCelsius")
+        self.liveActivitiesEnabled = d.object(forKey: "liveActivitiesEnabled") as? Bool ?? true
 
         let calendar = Calendar.current
         self.quietHoursStart = Self.storedDate(forKey: "quietHoursStart", in: d)

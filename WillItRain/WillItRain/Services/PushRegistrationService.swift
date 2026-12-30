@@ -26,6 +26,7 @@ final class PushRegistrationService {
     private let logObserver: ((String) -> Void)?
     private var retryTask: Task<Void, Never>?
     private var registrationChain: Task<Void, Never>?
+    private var activityRegistrationChain: Task<Void, Never>?
     /// Activity push token received before `/register` confirmed 200; replayed
     /// as soon as remote device registration succeeds so the Worker can drive
     /// updates for activities started during cold launch.
@@ -307,61 +308,87 @@ final class PushRegistrationService {
         }
     }
 
+    /// Serializes `/register-activity` and `/unregister-activity` independently
+    /// of `registrationChain` so opt-out teardown never lands ahead of an
+    /// in-flight activity registration, while `/register` 200 replay cannot
+    /// deadlock against `registrationChain`.
+    private func serializedActivity(_ work: @escaping @MainActor () async -> Void) async {
+        let previous = activityRegistrationChain
+        let current = Task { @MainActor in
+            _ = await previous?.value
+            await work()
+        }
+        activityRegistrationChain = current
+        await current.value
+    }
+
+    /// Clears any queued Live Activity token synchronously on opt-out so an
+    /// in-flight `/register` 200 cannot replay a cancelled activity token.
+    func clearPendingActivityToken() {
+        pendingActivityToken = nil
+    }
+
     /// Send a Live Activity push token to the backend so it can push
     /// content-state updates (apns-push-type: liveactivity).
     func registerLiveActivityToken(_ activityToken: String) async {
-        guard let token = defaults.string(forKey: Self.deviceTokenKey),
+        guard defaults.string(forKey: Self.deviceTokenKey) != nil,
               isRemoteRegistrationActive else {
             pendingActivityToken = activityToken
             emit(.warning, "[Push] Skipping Live Activity token registration: remote device registration is not active (queued)")
             return
         }
         pendingActivityToken = nil
-        let url = baseURL.appendingPathComponent("register-activity")
+        await serializedActivity { [self] in
+            guard let token = defaults.string(forKey: Self.deviceTokenKey),
+                  isRemoteRegistrationActive else { return }
+            let url = baseURL.appendingPathComponent("register-activity")
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(
-            ["token": token, "activityToken": activityToken]
-        )
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONEncoder().encode(
+                ["token": token, "activityToken": activityToken]
+            )
 
-        do {
-            let (data, response) = try await session.data(for: request)
-            let http = response as? HTTPURLResponse
-            if http?.statusCode == 200 {
-                emit(.info, "[Push] Live Activity token registered")
-            } else {
-                let status = http?.statusCode ?? -1
-                let detail = String(data: data, encoding: .utf8) ?? "<no body>"
-                let rejected = try? JSONDecoder().decode(RejectedRegistration.self, from: data)
-                let codePart = rejected?.code.map { " code=\($0)" } ?? ""
-                emit(.error, "[Push] Live Activity token registration rejected (HTTP \(status)\(codePart)): \(detail)")
+            do {
+                let (data, response) = try await session.data(for: request)
+                let http = response as? HTTPURLResponse
+                if http?.statusCode == 200 {
+                    emit(.info, "[Push] Live Activity token registered")
+                } else {
+                    let status = http?.statusCode ?? -1
+                    let detail = String(data: data, encoding: .utf8) ?? "<no body>"
+                    let rejected = try? JSONDecoder().decode(RejectedRegistration.self, from: data)
+                    let codePart = rejected?.code.map { " code=\($0)" } ?? ""
+                    emit(.error, "[Push] Live Activity token registration rejected (HTTP \(status)\(codePart)): \(detail)")
+                }
+            } catch {
+                emit(.error, "[Push] Live Activity token registration failed: \(error.localizedDescription)")
             }
-        } catch {
-            emit(.error, "[Push] Live Activity token registration failed: \(error.localizedDescription)")
         }
     }
 
     /// Tell the backend the current Live Activity ended.
     func unregisterLiveActivity() async {
         pendingActivityToken = nil
-        guard let token = defaults.string(forKey: Self.deviceTokenKey) else { return }
-        let url = baseURL.appendingPathComponent("unregister-activity")
+        await serializedActivity { [self] in
+            guard let token = defaults.string(forKey: Self.deviceTokenKey) else { return }
+            let url = baseURL.appendingPathComponent("unregister-activity")
 
-        var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        request.httpBody = try? JSONEncoder().encode(["token": token])
-        do {
-            let (data, response) = try await session.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            if status != 200 {
-                let detail = String(data: data, encoding: .utf8) ?? "<no body>"
-                emit(.warning, "[Push] Live Activity unregister returned HTTP \(status): \(detail)")
+            var request = URLRequest(url: url)
+            request.httpMethod = "POST"
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            request.httpBody = try? JSONEncoder().encode(["token": token])
+            do {
+                let (data, response) = try await session.data(for: request)
+                let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+                if status != 200 {
+                    let detail = String(data: data, encoding: .utf8) ?? "<no body>"
+                    emit(.warning, "[Push] Live Activity unregister returned HTTP \(status): \(detail)")
+                }
+            } catch {
+                emit(.warning, "[Push] Live Activity unregister failed: \(error.localizedDescription)")
             }
-        } catch {
-            emit(.warning, "[Push] Live Activity unregister failed: \(error.localizedDescription)")
         }
     }
 

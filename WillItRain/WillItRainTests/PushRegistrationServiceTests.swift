@@ -6,11 +6,28 @@ final class PushRegistrationServiceTests: XCTestCase {
     private final class URLProtocolStub: URLProtocol {
         /// Returning nil leaves the request unanswered, as when iOS suspends the app mid-request.
         static var handler: ((URLRequest) throws -> (HTTPURLResponse, Data)?)?
+        /// Optional async handler for tests that hold one request open without
+        /// blocking URLSession's protocol queue for concurrent requests.
+        static var asyncHandler: ((URLRequest, @escaping (Result<(HTTPURLResponse, Data), Error>) -> Void) -> Void)?
 
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
 
         override func startLoading() {
+            if let asyncHandler = Self.asyncHandler {
+                asyncHandler(request) { [weak self] result in
+                    guard let self else { return }
+                    switch result {
+                    case .success(let reply):
+                        self.client?.urlProtocol(self, didReceive: reply.0, cacheStoragePolicy: .notAllowed)
+                        self.client?.urlProtocol(self, didLoad: reply.1)
+                        self.client?.urlProtocolDidFinishLoading(self)
+                    case .failure(let error):
+                        self.client?.urlProtocol(self, didFailWithError: error)
+                    }
+                }
+                return
+            }
             guard let handler = Self.handler else {
                 XCTFail("URLProtocolStub handler was not set")
                 return
@@ -62,6 +79,7 @@ final class PushRegistrationServiceTests: XCTestCase {
 
     override func tearDown() {
         URLProtocolStub.handler = nil
+        URLProtocolStub.asyncHandler = nil
         session.invalidateAndCancel()
         defaults.removePersistentDomain(forName: suiteName)
         super.tearDown()
@@ -741,5 +759,67 @@ final class PushRegistrationServiceTests: XCTestCase {
         _ = await service.registerLocation(lat: 37.35, lon: -122.05, leadTimeMinutes: 20)
 
         XCTAssertEqual(requestedPaths, ["/unregister-activity", "/register"])
+        XCTAssertTrue(service.isRemoteRegistrationActive,
+                      "Unregistering Live Activity must not disable ordinary remote rain alerts")
+
+        // Calling unregisterLiveActivity() after remote alerts are already active
+        // must also leave isRemoteRegistrationActive untouched.
+        await service.unregisterLiveActivity()
+        XCTAssertTrue(service.isRemoteRegistrationActive)
+        XCTAssertEqual(requestedPaths, ["/unregister-activity", "/register", "/unregister-activity"])
+    }
+
+    func testUnregisterLiveActivityWaitsForInFlightRegisterActivitySoTeardownNeverLandsFirst() async {
+        let registerActivityInFlight = expectation(description: "/register-activity reached network")
+        var finishRegisterActivity: (() -> Void)?
+        var requestedPaths: [String] = []
+        let lock = NSLock()
+        URLProtocolStub.asyncHandler = { request, complete in
+            let path = request.url?.path ?? ""
+            lock.lock()
+            requestedPaths.append(path)
+            lock.unlock()
+            let ok = (
+                HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!,
+                Data("{\"ok\":true}".utf8)
+            )
+            if path == "/register-activity" {
+                lock.lock()
+                finishRegisterActivity = { complete(.success(ok)) }
+                lock.unlock()
+                registerActivityInFlight.fulfill()
+            } else {
+                complete(.success(ok))
+            }
+        }
+        let service = PushRegistrationService(
+            baseURL: URL(string: "https://worker.test")!,
+            defaults: defaults,
+            session: session,
+            log: { _ in }
+        )
+        service.storeToken(Data(repeating: 0xab, count: 32))
+        _ = await service.registerLocation(lat: 37.35, lon: -122.05, leadTimeMinutes: 20)
+
+        let registerTask = Task {
+            await service.registerLiveActivityToken(String(repeating: "ef", count: 32))
+        }
+        await fulfillment(of: [registerActivityInFlight], timeout: 2)
+
+        let unregisterTask = Task {
+            await service.unregisterLiveActivity()
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        let (pathsWhileInFlight, finish) = lock.withLock {
+            (requestedPaths, finishRegisterActivity)
+        }
+        XCTAssertEqual(pathsWhileInFlight, ["/register", "/register-activity"],
+                       "/unregister-activity must wait for the in-flight /register-activity")
+
+        finish?()
+        await registerTask.value
+        await unregisterTask.value
+        let finalPaths = lock.withLock { requestedPaths }
+        XCTAssertEqual(finalPaths, ["/register", "/register-activity", "/unregister-activity"])
     }
 }

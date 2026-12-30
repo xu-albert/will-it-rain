@@ -20,29 +20,63 @@ final class LiveActivityService {
     static let minimumLiveCountdownInterval: TimeInterval = 120 + staleLeadInterval
 
     private var tokenObservers: [String: Task<Void, Never>] = [:]
-    private let endActivities: () -> [String]
+    private let areActivitiesEnabled: () -> Bool
+    private let endActivities: (ActivityUIDismissalPolicy) -> [String]
+    private let startOrUpdateActivityOverride: ((String, ActivityContent<RainActivityAttributes.ContentState>) -> Void)?
+    private let clearPendingActivityToken: @MainActor () -> Void
     private let unregisterRemoteActivity: @MainActor () async -> Void
+    private let registerRemoteActivityToken: @MainActor (String) async -> Void
+    private let isLiveActivitiesEnabled: @MainActor () -> Bool
+    private let now: () -> Date
 
     init(
-        endActivities: (() -> [String])? = nil,
-        unregisterRemoteActivity: (@MainActor () async -> Void)? = nil
+        areActivitiesEnabled: (() -> Bool)? = nil,
+        endActivities: ((ActivityUIDismissalPolicy) -> [String])? = nil,
+        startOrUpdateActivity: ((String, ActivityContent<RainActivityAttributes.ContentState>) -> Void)? = nil,
+        clearPendingActivityToken: (@MainActor () -> Void)? = nil,
+        unregisterRemoteActivity: (@MainActor () async -> Void)? = nil,
+        registerRemoteActivityToken: (@MainActor (String) async -> Void)? = nil,
+        isLiveActivitiesEnabled: (@MainActor () -> Bool)? = nil,
+        now: @escaping () -> Date = Date.init
     ) {
-        self.endActivities = endActivities ?? {
+        self.areActivitiesEnabled = areActivitiesEnabled ?? {
+            ActivityAuthorizationInfo().areActivitiesEnabled
+        }
+        self.endActivities = endActivities ?? { dismissalPolicy in
             let activities = Activity<RainActivityAttributes>.activities
             for activity in activities {
-                Task { await activity.end(nil, dismissalPolicy: .default) }
+                Task { await activity.end(nil, dismissalPolicy: dismissalPolicy) }
             }
             return activities.map(\.id)
+        }
+        self.startOrUpdateActivityOverride = startOrUpdateActivity
+        self.clearPendingActivityToken = clearPendingActivityToken ?? {
+            PushRegistrationService.shared.clearPendingActivityToken()
         }
         self.unregisterRemoteActivity = unregisterRemoteActivity ?? {
             await PushRegistrationService.shared.unregisterLiveActivity()
         }
+        self.registerRemoteActivityToken = registerRemoteActivityToken ?? { token in
+            await PushRegistrationService.shared.registerLiveActivityToken(token)
+        }
+        self.isLiveActivitiesEnabled = isLiveActivitiesEnabled ?? {
+            NotificationSettings().liveActivitiesEnabled
+        }
+        self.now = now
     }
 
     func sync(forecast: RainForecast, settings: NotificationSettings) {
-        guard ActivityAuthorizationInfo().areActivitiesEnabled else { return }
+        // Any future ActivityKit push-to-start feature must also gate
+        // `pushToStartToken` registration on `settings.liveActivitiesEnabled`
+        // and clear it on opt-out so the server cannot start a Live Activity
+        // while disabled.
+        guard settings.liveActivitiesEnabled else {
+            endAll(dismissalPolicy: .immediate)
+            return
+        }
+        guard areActivitiesEnabled() else { return }
 
-        let now = Date()
+        let now = self.now()
         let horizon = now.addingTimeInterval(TimeInterval(horizonMinutes * 60))
         let periods = forecast.confirmedPeriods
             .filter { $0.end > now && $0.start < horizon }
@@ -59,6 +93,10 @@ final class LiveActivityService {
         }
 
         let content = ActivityContent(state: state, staleDate: makeStaleDate(now: now, state: state))
+        if let startOrUpdateActivityOverride {
+            startOrUpdateActivityOverride(forecast.locationName, content)
+            return
+        }
         if let activity = Activity<RainActivityAttributes>.activities.first {
             // ActivityKit activities survive an app relaunch. Reattach the
             // token observer before updating so the Worker receives the
@@ -80,27 +118,67 @@ final class LiveActivityService {
         }
     }
 
-    func endAll() {
-        let endedIDs = endActivities()
-        guard !endedIDs.isEmpty || !tokenObservers.isEmpty else { return }
+    func endAll(
+        dismissalPolicy: ActivityUIDismissalPolicy = .default,
+        forceUnregister: Bool = false
+    ) {
+        let endedIDs = endActivities(dismissalPolicy)
+        let hadObservers = !tokenObservers.isEmpty
         for observer in tokenObservers.values {
             observer.cancel()
         }
         tokenObservers.removeAll()
+        guard forceUnregister || !endedIDs.isEmpty || hadObservers else { return }
         AppLogger.activity.info("Ended \(endedIDs.count) Live Activity instance(s)")
         Task { await unregisterRemoteActivity() }
+    }
+
+    /// Explicit user opt-out: synchronously clears any queued activity token,
+    /// immediately dismisses Dynamic Island and Lock Screen cards, cancels
+    /// token observers, and unregisters `activity:<token>` on the Worker
+    /// without touching ordinary rain alerts.
+    @MainActor
+    func disableAll() {
+        clearPendingActivityToken()
+        endAll(dismissalPolicy: .immediate, forceUnregister: true)
     }
 
     // Not private: the DEBUG scenario harness starts its own activities and must
     // register their push tokens too, or the server has no way to reach an
     // activity that a test started.
-    func observePushToken(for activity: Activity<RainActivityAttributes>) {
-        tokenObservers[activity.id]?.cancel()
-        tokenObservers[activity.id] = Task {
-            for await tokenData in activity.pushTokenUpdates {
+    func observePushToken(
+        for activity: Activity<RainActivityAttributes>,
+        ignoreUserOptOut: Bool = false
+    ) {
+        let updates = AsyncStream<Data> { continuation in
+            let forwarder = Task {
+                for await tokenData in activity.pushTokenUpdates {
+                    continuation.yield(tokenData)
+                }
+                continuation.finish()
+            }
+            continuation.onTermination = { _ in forwarder.cancel() }
+        }
+        observePushToken(
+            id: activity.id,
+            updates: updates,
+            ignoreUserOptOut: ignoreUserOptOut
+        )
+    }
+
+    func observePushToken(
+        id: String,
+        updates: AsyncStream<Data>,
+        ignoreUserOptOut: Bool = false
+    ) {
+        tokenObservers[id]?.cancel()
+        tokenObservers[id] = Task { @MainActor [isLiveActivitiesEnabled, registerRemoteActivityToken] in
+            for await tokenData in updates {
+                guard !Task.isCancelled else { return }
+                guard ignoreUserOptOut || isLiveActivitiesEnabled() else { return }
                 let hex = tokenData.map { String(format: "%02x", $0) }.joined()
                 AppLogger.activity.info("Live Activity push token received")
-                await PushRegistrationService.shared.registerLiveActivityToken(hex)
+                await registerRemoteActivityToken(hex)
             }
         }
     }
